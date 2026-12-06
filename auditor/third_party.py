@@ -1,0 +1,250 @@
+"""Conservative marker-based evaluation of third-party live runs."""
+
+import re
+
+from .contract import SCHEMA_VERSION
+from .correlation import (
+    same_run,
+    timestamp,
+    normalize_fcm_id,
+    RECEIVE_ACTIONS,
+)
+from .findings import marker_hits, ALERT_FIELDS
+
+
+def evaluate_third_party(run, fcm, notifications):
+    problems = []
+    matches = []
+    payload_hits = []
+    alert_hits = []
+    message_ids = set()
+
+    marker = run.get("marker", "")
+    fields = run.get("planted_values", {})
+    body = fields.get("message_body", {})
+
+    if (
+        run.get("schema_version") != SCHEMA_VERSION
+        or run.get("delivery_mode") != "live"
+        or run.get("package") != "com.discord"
+    ):
+        raise ValueError("Unsupported third-party experiment")
+
+    if (
+        set(fields) != {"message_body"}
+        or body.get("category") != "content"
+        or body.get("value") != marker
+        or not isinstance(marker, str)
+        or not re.fullmatch(
+            r"FCM_AUDIT_BODY_[A-F0-9]{16}", marker
+        )
+    ):
+        raise ValueError("Invalid third-party body marker")
+
+    if not run.get("run_id"):
+        raise ValueError("Missing run identity")
+
+    start = timestamp(run.get("observation_started_at"))
+    finished = timestamp(run.get("finished_at"))
+
+    if finished < start:
+        raise ValueError("Invalid observation chronology")
+
+    def scoped(rows):
+        result = []
+
+        for event in rows:
+            if not isinstance(event, dict):
+                problems.append("Malformed evidence record")
+            elif event.get("event") == "unreadable_line":
+                problems.append("Unreadable evidence record")
+            elif not same_run(run, event):
+                problems.append("Foreign evidence record")
+            else:
+                result.append(event)
+
+        return result
+
+    fcm = scoped(fcm)
+    notifications = scoped(notifications)
+
+    fcm_kinds = {e.get("event") for e in fcm}
+    alert_kinds = {
+        e.get("event") for e in notifications
+    }
+
+    if run.get("status") != "fcm_observed":
+        problems.append("Normal FCM observation not established")
+
+    if run.get("errors"):
+        problems.append("Collection errors recorded")
+
+    if run.get("coverage_gap") is not False:
+        problems.append("Coverage gap or unknown coverage")
+
+    if run.get("both_collectors_ready") is not True:
+        problems.append("Collector readiness not established")
+
+    if "hook_ready" not in fcm_kinds:
+        problems.append("SDK hook readiness missing")
+
+    if "listener_ready" not in alert_kinds:
+        problems.append("Notification listener readiness missing")
+
+    bad_events = {
+        "attach_error",
+        "coverage_gap",
+        "script_error",
+        "hook_error",
+        "parse_error",
+        "listener_disconnected"
+    }
+
+    if bad_events & (fcm_kinds | alert_kinds):
+        problems.append("Instrumentation failure recorded")
+
+    ends = [
+        timestamp(e.get("timestamp"))
+        for e in fcm
+        if e.get("event") == "observation_finished"
+    ]
+
+    if ends:
+        end = min(ends)
+
+        if not start <= end <= finished:
+            raise ValueError("Invalid observation boundary")
+    else:
+        end = finished
+        problems.append("Observation completion missing")
+
+    for event in fcm:
+        # Secondary candidates must never establish
+        # genuine FCM content exposure on their own.
+        if event.get("event") != "fcm_payload":
+            continue
+
+        if (
+            event.get("delivery_mode") != "live"
+            or event.get("instrumentation_source")
+                != "firebase_sdk_handle_intent"
+        ):
+            problems.append("Unverified payload provenance")
+            continue
+
+        try:
+            observed = timestamp(event.get("timestamp"))
+        except ValueError:
+            problems.append("Invalid payload timestamp")
+            continue
+
+        if not start <= observed <= end:
+            continue
+
+        payload = event.get("payload")
+
+        if not isinstance(payload, dict):
+            problems.append("Malformed SDK payload")
+            continue
+
+        if payload.get("action") not in RECEIVE_ACTIONS:
+            continue
+
+        extras = payload.get("extras")
+
+        if not isinstance(extras, dict):
+            problems.append("Malformed SDK extras")
+            continue
+
+        # For the initial third-party evaluator, require
+        # the exact planted value in an SDK payload.
+        hits = [
+            hit for hit in marker_hits(extras, marker)
+            if hit["form"] == "plain"
+        ]
+
+        if not hits:
+            continue
+
+        matches.append(event)
+        payload_hits.extend(hits)
+
+        message_id = normalize_fcm_id(
+            extras.get("google.message_id")
+        )
+
+        if message_id:
+            message_ids.add(message_id)
+
+    # Notification matches are supporting observations,
+    # not independently correlated FCM deliveries.
+    for event in notifications:
+        if event.get("event") != "notification_posted":
+            continue
+
+        alert_hits.extend(marker_hits({
+            name: event.get(name)
+            for name in ALERT_FIELDS
+        }, marker))
+
+    confirmed = bool(matches)
+
+    if not confirmed:
+        problems.append(
+            "No SDK payload correlated by exact body marker"
+        )
+
+    if confirmed:
+        quality = (
+            "partial" if problems
+            else "complete_within_scope"
+        )
+    else:
+        quality = "inconclusive"
+
+    def unique_hits(hits):
+        return [
+            {"field": field, "form": form}
+            for field, form in sorted({
+                (h["field"], h["form"]) for h in hits
+            })
+        ]
+
+    return {
+        "run_id": run["run_id"],
+        "package": run["package"],
+        "delivery_mode": "live",
+        "measurement_quality": quality,
+        "label": (
+            "Confirmed exposure" if confirmed
+            else "Inconclusive"
+        ),
+        "correlation_method": "exact_unique_body_marker",
+        "sender_acceptance_verified": False,
+        "correlated_payloads": len(matches),
+        "correlated_message_ids": len(message_ids),
+        "confirmed_fields": (
+            ["message_body"] if confirmed else []
+        ),
+        "field_findings": {
+            "message_body": {
+                "category": "content",
+                "expected_representation": None,
+                "finding": (
+                    "confirmed_exposure" if confirmed
+                    else "undetermined"
+                ),
+                "payload_hits": unique_hits(payload_hits),
+                "notification_hits": unique_hits(alert_hits)
+            }
+        },
+        "problems": sorted(set(problems)),
+        "limitations": [
+            "Third-party sender acceptance is not independently verified.",
+            "Correlation is based on a unique planted body marker.",
+            "Findings apply only to the monitored SDK boundary.",
+            "Marker absence cannot establish third-party confidentiality.",
+            "Notification matches do not establish FCM origin.",
+            "Metadata exposure has not been independently validated."
+        ]
+    }

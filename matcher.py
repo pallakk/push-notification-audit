@@ -23,6 +23,9 @@ from pathlib import Path
 
 from auditor.contract import SCHEMA_VERSION
 from auditor.findings import evaluate_controlled
+from auditor.third_party import evaluate_third_party
+from auditor.metadata_findings import verify_metadata
+from auditor.metadata_check import correlated_snapshots
 from auditor.coverage import summarize_sources
 from auditor.notification_coverage import summarize_notifications
 
@@ -233,7 +236,9 @@ def match_run(run_dir: Path) -> dict:
                 "Synthetic evaluation not implemented yet"
             )
 
-        if run.get("package") != "com.sfgg.pushtest":
+        if run.get("package") not in {
+            "com.sfgg.pushtest", "com.discord"
+        }:
             return inconclusive_report(
                 run_dir, run,
                 "Third-party correlation not implemented yet"
@@ -254,9 +259,64 @@ def match_run(run_dir: Path) -> dict:
             run_dir / "notifications.jsonl"
         )
 
-        result = evaluate_controlled(
-            run, receipt, fcm, notifications
-        )
+        if run["package"] == "com.sfgg.pushtest":
+            result = evaluate_controlled(
+                run, receipt, fcm, notifications
+            )
+        else:
+            result = evaluate_third_party(
+                run, fcm, notifications
+            )
+
+        if run["package"] == "com.discord":
+            validation_path = run_dir / "metadata_validation.json"
+
+            result["metadata_validation"] = {
+                "status": "not_validated"
+            }
+
+            if (
+                validation_path.is_file()
+                and result["label"] == "Confirmed exposure"
+            ):
+                try:
+                    validation = json.loads(
+                        validation_path.read_text(
+                            encoding="utf-8-sig"
+                        )
+                    )
+
+                    snapshots = correlated_snapshots(
+                        run, fcm
+                    )
+
+                    metadata = verify_metadata(
+                        run, snapshots, validation
+                    )
+
+                    result["metadata_validation"] = metadata
+
+                    if metadata["exact_matches"]:
+                        result["limitations"] = [
+                            note for note in result["limitations"]
+                            if note != (
+                                "Metadata exposure has not been "
+                                "independently validated."
+                            )
+                        ]
+
+                        result["limitations"].append(
+                            "Verified metadata uses researcher-supplied "
+                            "expected values; other fields remain unverified."
+                        )
+
+                except (
+                    OSError, ValueError, KeyError,
+                    TypeError, AttributeError
+                ):
+                    result["metadata_validation"] = {
+                        "status": "invalid_evidence"
+                    }
 
         result["instrumentation_coverage"] = summarize_sources(
             run, fcm
