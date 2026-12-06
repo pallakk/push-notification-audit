@@ -1,2 +1,1 @@
-frida==17.24.3
-PyYAML>=6.0,<7
+-r requirements.txt
