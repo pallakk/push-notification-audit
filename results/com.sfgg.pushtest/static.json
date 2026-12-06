@@ -1,0 +1,49 @@
+{
+  "app": "com.sfgg.pushtest",
+  "version": "0.1",
+  "apk_sha256": "0cc8287f99ed18de9e1a6863f96f3317d51e5688c0a288ab8a763fb383797945",
+  "handler_classes": [
+    "com.sfgg.pushtest.PushService"
+  ],
+  "keys": [
+    {
+      "key": "ciphertext",
+      "found_in": "Lcom/sfgg/pushtest/PushService; onMessageReceived"
+    },
+    {
+      "key": "msg_id",
+      "found_in": "Lcom/sfgg/pushtest/PushService; onMessageReceived"
+    },
+    {
+      "key": "nonce",
+      "found_in": "Lcom/sfgg/pushtest/PushService; onMessageReceived"
+    },
+    {
+      "key": "sender",
+      "found_in": "Lcom/sfgg/pushtest/PushService; onMessageReceived"
+    },
+    {
+      "key": "text",
+      "found_in": "Lcom/sfgg/pushtest/PushService; onMessageReceived"
+    }
+  ],
+  "uses_decryption": true,
+  "decryption_evidence": [
+    "Lcom/sfgg/pushtest/PushLog;->decrypt(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;",
+    "Ljavax/crypto/Cipher;->doFinal([B)[B",
+    "Ljavax/crypto/Cipher;->init(I Ljava/security/Key; Ljava/security/spec/AlgorithmParameterSpec;)V"
+  ],
+  "network_call_in_handler": false,
+  "network_evidence": [],
+  "fake_payloads": [
+    {
+      "data": {
+        "sender": "PLANT-acc6",
+        "text": "PLANT-372e"
+      }
+    }
+  ],
+  "notes": [
+    "Decryption code found: noted only, not proof the payload is protected."
+  ]
+}

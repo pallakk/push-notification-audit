@@ -1,0 +1,321 @@
+{
+  "app": "com.discord",
+  "version": "351.11 - Stable",
+  "apk_sha256": "0272937fd24025a9e251ee8ae0e18d837915992e717d6cceaf9dff9a4c407f50",
+  "handler_classes": [
+    "com.discord.notifications.service.NotificationService"
+  ],
+  "keys": [
+    {
+      "key": "__category",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "activity_instance_id",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "activity_name",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "activity_type",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "app_dm",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "app_state",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "application_icon",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "application_id",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "application_name",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "attachment_text_variant",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "author",
+      "found_in": "Lcom/discord/notifications/api/DirectReplyMessage$$serializer;"
+    },
+    {
+      "key": "channelId",
+      "found_in": "Lcom/discord/notifications/api/KvMessageEntry$$serializer;"
+    },
+    {
+      "key": "channelName",
+      "found_in": "Lcom/discord/notifications/api/DirectReplyMessage$$serializer;"
+    },
+    {
+      "key": "channelType",
+      "found_in": "Lcom/discord/notifications/api/DirectReplyMessage$$serializer;"
+    },
+    {
+      "key": "channel_icon",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "channel_id",
+      "found_in": "Lcom/discord/notifications/api/DirectReplyMessage$$serializer;"
+    },
+    {
+      "key": "channel_ids",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "channel_name",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "channel_type",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "content",
+      "found_in": "Lcom/discord/notifications/api/DirectReplyMessage$$serializer;"
+    },
+    {
+      "key": "deeplink",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "expand_subtitle",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "guildName",
+      "found_in": "Lcom/discord/notifications/api/DirectReplyMessage$$serializer;"
+    },
+    {
+      "key": "guild_icon",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "guild_id",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "guild_name",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "icon_url",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "id",
+      "found_in": "Lcom/discord/notifications/api/DirectReplyMessage$$serializer;"
+    },
+    {
+      "key": "image_count",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "image_url",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "image_url_ergo_android",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "invite_channel_name",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "invite_guild_name",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "invite_title_variant",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "is_from_current_user",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "is_spoiler_channel",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "join_id",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "members",
+      "found_in": "Lcom/discord/notifications/api/KvMessageEntry$$serializer;"
+    },
+    {
+      "key": "mention_type",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "message",
+      "found_in": "Lcom/discord/notifications/client/NotificationClient; showNotification"
+    },
+    {
+      "key": "message_activity_type",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "message_application_name",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "message_content",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "message_flags",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "message_id",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "message_reference_type",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "message_type_",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "notif_instance_id",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "notif_type_id",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "notification_channel",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "parent_id",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "parent_name",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "platform_user_username",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "poll_question",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "receiving_user_id",
+      "found_in": "Lcom/discord/notifications/client/NotificationClient; showNotification"
+    },
+    {
+      "key": "rel_type",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "rtc_region",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "sent_at_ms",
+      "found_in": "Lcom/discord/notifications/client/NotificationClient; onNotificationReceived"
+    },
+    {
+      "key": "silent",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "stage_instance_topic",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "subtitle",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "time_received",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "title",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "tracking_type",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "type",
+      "found_in": "Lcom/discord/notifications/api/DirectReplyMessage$$serializer;"
+    },
+    {
+      "key": "userInfo",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "user_avatar",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "user_discriminator",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "user_global_name",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "user_guild_avatar",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "user_id",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "user_username",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    },
+    {
+      "key": "users",
+      "found_in": "Lcom/discord/notifications/api/KvMessageEntry$$serializer;"
+    },
+    {
+      "key": "video_count",
+      "found_in": "Lcom/discord/notifications/api/NotificationData$$serializer;"
+    }
+  ],
+  "uses_decryption": false,
+  "decryption_evidence": [],
+  "network_call_in_handler": false,
+  "network_evidence": [],
+  "fake_payloads": [
+    {
+      "data": {
+        "channel_name": "PLANT-800e",
+        "message_content": "PLANT-c607",
+        "user_username": "PLANT-78a9",
+        "type": "MESSAGE_CREATE"
+      }
+    }
+  ],
+  "notes": []
+}

@@ -1,0 +1,23 @@
+{
+  "run_id": "20261202T201735Z_bc6b61a4ad",
+  "package": "com.sfgg.pushtest",
+  "app_version": "0.1",
+  "delivery_mode": "live",
+  "app_state": "unknown",
+  "marker": "FCM_AUDIT_B3D0CE0F463A",
+  "label": "Confirmed exposure",
+  "marker_in_payload": [
+    "gcm.notification.body",
+    "text"
+  ],
+  "marker_in_alert": [
+    "bigText",
+    "text"
+  ],
+  "fcm_payloads": 1,
+  "alerts": 1,
+  "problems": [],
+  "notes": [
+    "delivery_mode missing in run.json; assumed live"
+  ]
+}
