@@ -1,0 +1,207 @@
+"""Run a bounded FCM/notification experiment on a dedicated test emulator."""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from .device import Device, AuditError, ROOT, validate_package
+from .events import Events, utc, read_events
+from .listener import Listener
+from .resilient import Collector
+
+
+def load_config(path):
+    path = Path(path)
+    if path.suffix.lower() in ('.yaml', '.yml'):
+        try:
+            import yaml
+        except ImportError as e:
+            raise AuditError('For YAML configs install PyYAML; JSON configs work without it.') from e
+        cfg = yaml.safe_load(path.read_text(encoding='utf-8-sig'))
+    else:
+        cfg = json.loads(path.read_text(encoding='utf-8-sig'))
+    if not isinstance(cfg, dict):
+        raise AuditError('Config must be an object.')
+    validate_package(cfg.get('package'))
+    if not isinstance(cfg.get('scenario'), str) or not cfg['scenario'].strip():
+        raise AuditError('Config requires a scenario name.')
+    for name, default, lo, hi in [('observe_seconds', 60, 5, 1800), ('flow_timeout_seconds', 120, 5, 600)]:
+        value = cfg.get(name, default)
+        if type(value) is not int or not lo <= value <= hi:
+            raise AuditError(f'{name} must be an integer in [{lo}, {hi}].')
+        cfg[name] = value
+    flow = cfg.get('maestro_flow')
+    if flow is not None and (not isinstance(flow, str) or not flow.strip()):
+        raise AuditError('maestro_flow must be a path or null.')
+    if flow:
+        flow = (ROOT / flow).resolve()
+        if not flow.is_relative_to(ROOT) or not flow.is_file():
+            raise AuditError('Maestro flow must be an existing file within the repository.')
+        cfg['maestro_flow'] = str(flow)
+    return cfg
+
+
+def summarize(fcm, notifications, errors, interrupted=False):
+    """Measurement status, not a privacy verdict."""
+    payloads = [r for r in fcm if r.get('event') == 'fcm_payload']
+    posted = [r for r in notifications if r.get('event') == 'notification_posted']
+    problems = {'coverage_gap','attach_error','script_error','hook_error','parse_error'}
+    coverage_gap = any(r.get('event') in problems for r in fcm) or any(r.get('event') == 'listener_disconnected' for r in notifications)
+    ready = any(r.get('event') == 'hook_ready' for r in fcm) and any(r.get('event') == 'listener_ready' for r in notifications)
+    if interrupted:
+        status = 'interrupted'
+    elif errors or not ready:
+        status = 'failed'
+    elif coverage_gap:
+        status = 'partial_coverage'
+    elif not payloads and not posted:
+        status = 'inconclusive_no_events'
+    elif not payloads:
+        status = 'notification_only_origin_unknown'
+    else:
+        status = 'fcm_observed'
+    return {'status': status, 'fcm_payloads': len(payloads), 'marker_matches': sum(r.get('marker_found') is True for r in payloads),
+            'notifications_posted': len(posted), 'coverage_gap': coverage_gap,
+            'both_collectors_ready': ready, 'errors': errors}
+
+
+def heartbeat_problem(rows, start, end):
+    """Listener heartbeat timestamps are device UTC; check against device-clock bounds."""
+    if start is None or end is None:
+        return 'Listener observation window not established.'
+    times = []
+    for r in rows:
+        if r.get('event') in ('listener_ready','listener_heartbeat'):
+            try: times.append(datetime.fromisoformat(r['timestamp'].replace('Z', '+00:00')).timestamp())
+            except (KeyError, ValueError): return 'Invalid listener heartbeat timestamp.'
+    times = sorted(t for t in times if start - 8 <= t <= end + 8)
+    if not times:
+        return 'No listener heartbeat during observation.'
+    bounds = [start] + [t for t in times if start <= t <= end] + [end]
+    if max((b-a for a,b in zip(bounds,bounds[1:])), default=0) > 8:
+        return 'Listener heartbeat gap greater than 8 seconds.'
+    if min(abs(t-start) for t in times) > 8 or min(abs(t-end) for t in times) > 8:
+        return 'Listener heartbeat missing at observation boundary.'
+    return None
+
+
+def device_epoch(device):
+    return float(device.shell('date +%s'))
+
+
+def execute(args):
+    cfg = load_config(args.config)
+    device = Device(args.device, args.adb)
+    run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ_') + uuid.uuid4().hex[:10]
+    marker = 'FCM_AUDIT_' + uuid.uuid4().hex[:12].upper()
+    out = ROOT / 'runs' / run_id
+    out.mkdir(parents=True, exist_ok=False)
+    lock = ROOT / 'runs' / (device.serial + '.lock')
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError as e:
+        raise AuditError(f'Another run may be using this emulator: {lock}. Remove stale lock only after checking no other audit is running.') from e
+    with os.fdopen(fd, 'w') as f: f.write(run_id + '\n')
+    meta = {'run_id': run_id, 'package': cfg['package'], 'scenario': cfg['scenario'], 'marker': marker,
+            'started_at': utc(), 'device': device.serial, 'status': 'initializing',
+            'mode': 'maestro' if cfg.get('maestro_flow') else 'manual', 'observe_seconds': cfg['observe_seconds'],
+            'limitations': ['Main-process SDK hook only; startup and reconnection gaps possible.', 'Notification posting does not establish FCM origin.', 'Marker absence is not proof of privacy or encryption.']}
+    def save_meta(): (out / 'run.json').write_text(json.dumps(meta, indent=2), encoding='utf-8')
+    errors = []
+    interrupted = False
+    collector = None
+    listener = None
+    fcm_events = None
+    observation_start = observation_end = None
+    try:
+        save_meta()
+        print(f'[RUN] {out}\n[MARKER] {marker}', flush=True)
+        meta['environment'] = device.preflight(cfg['package'], args.server, args.start_server)
+        meta['device_clock_offset_seconds'] = round(device_epoch(device) - time.time(), 3)
+        save_meta()
+        listener = Listener(device, run_id, cfg['package'])
+        listener.start()
+        print('[LISTENER] Ready', flush=True)
+        if device.pid(cfg['package']) is None:
+            device.launch(cfg['package'])
+        fcm_events = Events(out / 'fcm.jsonl', run_id, cfg['package'])
+        collector = Collector(device, cfg['package'], marker, fcm_events)
+        collector.start()
+        if not collector.ready.wait(35):
+            raise AuditError('FCM hook did not become ready within 35 seconds; no scenario was executed.')
+        observation_start = device_epoch(device)
+        meta['observation_started_at'] = utc()
+        meta['status'] = 'observing'
+        save_meta()
+        fcm_events.emit('scenario_started', scenario=cfg['scenario'], marker=marker)
+        if cfg.get('maestro_flow'):
+            cli = args.maestro or shutil.which('maestro')
+            if not cli:
+                raise AuditError('Maestro executable not found. Install it or pass --maestro.')
+            command = [cli, '--device', device.serial, 'test', '-e', 'APP_ID='+cfg['package'], '-e', 'AUDIT_MARKER='+marker, cfg['maestro_flow']]
+            with (out / 'maestro.log').open('wb') as log:
+                result = subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                                        timeout=cfg['flow_timeout_seconds'])
+            if result.returncode:
+                raise AuditError(f'Maestro failed with code {result.returncode}. See local maestro.log.')
+            fcm_events.emit('scenario_completed', mode='maestro')
+        else:
+            print(f'[MANUAL] Trigger the scenario now using marker {marker}.', flush=True)
+            print('[MANUAL] Use only controlled test accounts. Leave receiver in desired app state.', flush=True)
+        print(f'[RUN] Observing for {cfg["observe_seconds"]} seconds.', flush=True)
+        deadline = time.monotonic() + cfg['observe_seconds']
+        while time.monotonic() < deadline:
+            time.sleep(min(1, max(0, deadline-time.monotonic())))
+        fcm_events.emit('observation_finished')
+    except KeyboardInterrupt:
+        interrupted = True
+        print('[RUN] Interrupted; preserving local observations.', flush=True)
+    except Exception as e:
+        errors.append(str(e))
+        print(f'[FAIL] {e}', flush=True)
+    finally:
+        if observation_start is not None:
+            try: observation_end = device_epoch(device)
+            except Exception as e: errors.append(f'End clock: {e}')
+        if collector is not None and not collector.close():
+            errors.append('Collector worker did not stop cleanly.')
+        if fcm_events is not None:
+            fcm_events.close()
+        if listener is not None:
+            try: listener.stop(out / 'notifications.jsonl')
+            except Exception as e: errors.append(f'Listener export/stop failed: {e}. Recover the private on-device file before restarting.')
+        try:
+            fcm = read_events(out / 'fcm.jsonl')
+            notifications = read_events(out / 'notifications.jsonl')
+            if observation_start is not None:
+                problem = heartbeat_problem(notifications, observation_start, observation_end)
+                if problem: errors.append(problem)
+            meta.update(summarize(fcm, notifications, errors, interrupted))
+        except Exception as e:
+            errors.append(f'Evidence parsing failed: {e}')
+            meta.update(status='failed', errors=errors)
+        meta['finished_at'] = utc()
+        try: save_meta()
+        finally: lock.unlink(missing_ok=True)
+        print(f'[RESULT] {meta["status"]}\n[RESULT] {out / "run.json"}', flush=True)
+    return 130 if interrupted else (1 if meta['status'] in ('failed','partial_coverage') else 0)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--config', required=True)
+    p.add_argument('--device', required=True)
+    p.add_argument('--adb')
+    p.add_argument('--server')
+    p.add_argument('--start-server', action='store_true')
+    p.add_argument('--maestro', help='Optional full path to Maestro CLI')
+    args = p.parse_args()
+    try: raise SystemExit(execute(args))
+    except (AuditError, OSError, ValueError) as e: p.exit(1, f'[FAIL] {e}\n')
+
+if __name__ == '__main__':
+    main()
