@@ -107,19 +107,97 @@ class MatcherIntegrationTests(unittest.TestCase):
             result["label"], "Inconclusive"
         )
 
-    def test_unsupported_synthetic_run(self):
+
+    def test_reject_live_evidence_as_synthetic(self):
         self.fixture.run["delivery_mode"] = "synthetic"
 
         self.assertEqual(
             self.report()["label"], "Inconclusive"
         )
 
-    def test_unsupported_third_party_run(self):
+    def test_reject_controlled_evidence_as_discord(self):
         self.fixture.run["package"] = "com.discord"
 
         self.assertEqual(
             self.report()["label"], "Inconclusive"
         )
+
+    def test_valid_discord_workflow(self):
+        from test_third_party import ThirdPartyTests
+
+        fixture = ThirdPartyTests()
+        fixture.setUp()
+
+        fixture.payload["payload"]["extras"]["user_id"] = (
+            "TEST_PRIVATE_SENDER"
+        )
+
+        self.write_json("run.json", fixture.run)
+        self.write_jsonl("fcm.jsonl", fixture.fcm)
+
+        self.write_jsonl(
+            "notifications.jsonl", fixture.notifications
+        )
+
+        self.write_json("metadata_validation.json", {
+            "run_id": fixture.run["run_id"],
+            "package": fixture.run["package"],
+            "verification_method":
+                "researcher_supplied_expected_values",
+            "expected_values_private": {
+                "user_id": "TEST_PRIVATE_SENDER"
+            }
+        })
+
+        report = matcher.match_run(self.path)
+
+        self.assertEqual(report["label"], "Confirmed exposure")
+        self.assertEqual(
+            report["measurement_quality"], "complete_within_scope"
+        )
+        self.assertEqual(
+            report["metadata_validation"]["verified_metadata_fields"],
+            ["user_id"]
+        )
+
+        self.assertNotIn(
+            "TEST_PRIVATE_SENDER", json.dumps(report)
+        )
+
+    def test_valid_synthetic_workflow(self):
+        from test_synthetic_findings import SyntheticTests
+
+        fixture = SyntheticTests()
+        fixture.setUp()
+
+        message_id = "synthetic-" + "a" * 32
+
+        fixture.run["synthetic_message_id"] = message_id
+        fixture.receipt["extras"]["google.message_id"] = message_id
+
+        self.write_json("run.json", fixture.run)
+        self.write_json("injection.json", fixture.receipt)
+
+        self.write_jsonl(
+            "synthetic_events.jsonl", fixture.events
+        )
+
+        self.write_jsonl(
+            "notifications.jsonl", fixture.notes
+        )
+
+        report = matcher.match_run(self.path)
+
+        self.assertEqual(report["label"], "Potential exposure")
+        self.assertEqual(report["delivery_mode"], "synthetic")
+        self.assertEqual(report["confirmed_fields"], [])
+        self.assertEqual(report["fcm_payloads"], 0)
+
+        self.assertEqual(
+            report["potential_exposure_fields"],
+            ["message_body", "sender"]
+        )
+
 
     def test_missing_provenance(self):
         self.fixture.payload.pop("delivery_mode")

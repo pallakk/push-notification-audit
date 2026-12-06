@@ -71,59 +71,69 @@ class ThirdPartyTests(unittest.TestCase):
             self.run, self.fcm, self.notifications
         )
 
-    def test_plaintext_content(self):
-        r = self.report()
 
-        self.assertEqual(r["label"], "Confirmed exposure")
-        self.assertEqual(
-            r["confirmed_fields"], ["message_body"]
+    def test_valid_discord_content_exposure(self):
+        self.payload["payload"]["extras"]["user_username"] = (
+            "example_username"
         )
 
-        self.assertEqual(
-            len(r["field_findings"]["message_body"]["payload_hits"]),
-            2
-        )
+        report = self.report()
 
-    def test_marker_absence_inconclusive(self):
-        self.payload["payload"]["extras"] = {
-            "google.message_id": "unrelated"
-        }
+        self.assertEqual(report["label"], "Confirmed exposure")
+        self.assertEqual(
+            report["confirmed_fields"], ["message_body"]
+        )
+        self.assertFalse(report["sender_acceptance_verified"])
 
         self.assertEqual(
-            self.report()["label"], "Inconclusive"
+            {
+                hit["field"]
+                for hit in report["field_findings"][
+                    "message_body"
+                ]["payload_hits"]
+            },
+            {"message", "message_content"}
         )
 
-    def test_notification_only_inconclusive(self):
-        self.fcm.remove(self.payload)
 
-        self.assertEqual(
-            self.report()["label"], "Inconclusive"
-        )
+    def test_uncorrelated_evidence_is_inconclusive(self):
+        for case in ("unrelated", "notification_only", "secondary_only"):
+            with self.subTest(case=case):
+                self.setUp()
 
-    def test_secondary_only_inconclusive(self):
-        self.payload["event"] = "fcm_bundle_candidate"
+                if case == "unrelated":
+                    self.payload["payload"]["extras"] = {
+                        "google.message_id": "unrelated"
+                    }
+                elif case == "notification_only":
+                    self.fcm.remove(self.payload)
+                else:
+                    self.payload.update(
+                        event="fcm_bundle_candidate",
+                        instrumentation_source="basebundle_keyset"
+                    )
 
-        self.payload["instrumentation_source"] = (
-            "basebundle_keyset"
-        )
+                self.assertEqual(
+                    self.report()["label"], "Inconclusive"
+                )
 
-        self.assertEqual(
-            self.report()["label"], "Inconclusive"
-        )
 
-    def test_synthetic_event_rejected(self):
-        self.payload["delivery_mode"] = "synthetic"
+    def test_invalid_live_event_provenance(self):
+        cases = [
+            {"delivery_mode": "synthetic"},
+            {"run_id": "another_run"},
+            {"timestamp": "2026-12-06T20:02:00Z"}
+        ]
 
-        self.assertEqual(
-            self.report()["label"], "Inconclusive"
-        )
+        for changes in cases:
+            with self.subTest(changes=changes):
+                self.setUp()
+                self.payload.update(changes)
 
-    def test_foreign_event_rejected(self):
-        self.payload["run_id"] = "another_run"
+                self.assertEqual(
+                    self.report()["label"], "Inconclusive"
+                )
 
-        self.assertEqual(
-            self.report()["label"], "Inconclusive"
-        )
 
     def test_positive_survives_coverage_gap(self):
         self.run["coverage_gap"] = True
@@ -133,24 +143,6 @@ class ThirdPartyTests(unittest.TestCase):
         self.assertEqual(r["label"], "Confirmed exposure")
         self.assertEqual(r["measurement_quality"], "partial")
 
-    def test_outside_window_rejected(self):
-        self.payload["timestamp"] = (
-            "2026-12-06T20:02:00Z"
-        )
-
-        self.assertEqual(
-            self.report()["label"], "Inconclusive"
-        )
-
-    def test_metadata_not_automatically_confirmed(self):
-        self.payload["payload"]["extras"][
-            "user_username"
-        ] = "example_username"
-
-        self.assertEqual(
-            self.report()["confirmed_fields"],
-            ["message_body"]
-        )
 
     def test_duplicate_message_identity(self):
         self.fcm.append(deepcopy(self.payload))
@@ -159,11 +151,6 @@ class ThirdPartyTests(unittest.TestCase):
 
         self.assertEqual(r["correlated_payloads"], 2)
         self.assertEqual(r["correlated_message_ids"], 1)
-
-    def test_sender_acceptance_not_claimed(self):
-        self.assertFalse(
-            self.report()["sender_acceptance_verified"]
-        )
 
 
 if __name__ == "__main__":

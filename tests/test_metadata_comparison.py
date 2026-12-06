@@ -1,4 +1,4 @@
-﻿import json
+import json
 import unittest
 
 from auditor.compare import compare_keys
@@ -39,8 +39,26 @@ class MetadataTests(unittest.TestCase):
             self.run, self.snapshots, self.validation
         )
 
-    def test_exact_matches(self):
-        self.assertEqual(self.verify()["exact_matches"], 2)
+
+    def test_verified_metadata_report(self):
+        result = self.verify()
+
+        self.assertEqual(result["exact_matches"], 2)
+
+        self.assertEqual(
+            result["verified_field_semantics"],
+            {"user_username": "sender_display_name"}
+        )
+
+        self.assertEqual(
+            result["field_results"]["channel_id"],
+            "not_tested"
+        )
+
+        output = json.dumps(result)
+
+        self.assertNotIn("TEST_PRIVATE_ID", output)
+        self.assertNotIn("TEST_DISPLAY", output)
 
     def test_recomputes_claimed_results(self):
         self.snapshots[0]["user_id"] = "different"
@@ -49,22 +67,6 @@ class MetadataTests(unittest.TestCase):
             "mismatch"
         )
 
-    def test_private_values_not_exported(self):
-        output = json.dumps(self.verify())
-        self.assertNotIn("TEST_PRIVATE_ID", output)
-        self.assertNotIn("TEST_DISPLAY", output)
-
-    def test_display_name_semantics(self):
-        self.assertEqual(
-            self.verify()["verified_field_semantics"],
-            {"user_username": "sender_display_name"}
-        )
-
-    def test_untested_field(self):
-        self.assertEqual(
-            self.verify()["field_results"]["channel_id"],
-            "not_tested"
-        )
 
     def test_missing_field(self):
         del self.snapshots[0]["user_id"]
@@ -87,20 +89,28 @@ class MetadataTests(unittest.TestCase):
             self.verify()["verified_metadata_fields"]
         )
 
-    def test_foreign_run_rejected(self):
-        self.validation["run_id"] = "another_run"
-        with self.assertRaises(ValueError):
-            self.verify()
 
-    def test_empty_snapshots_rejected(self):
-        self.snapshots = []
-        with self.assertRaises(ValueError):
-            self.verify()
+    def test_invalid_metadata_evidence_rejected(self):
+        cases = {
+            "foreign run":
+                lambda t: t.validation.update(run_id="another_run"),
 
-    def test_invalid_method_rejected(self):
-        self.validation["verification_method"] = "unknown"
-        with self.assertRaises(ValueError):
-            self.verify()
+            "empty snapshots":
+                lambda t: t.snapshots.clear(),
+
+            "unknown method":
+                lambda t: t.validation.update(
+                    verification_method="unknown"
+                )
+        }
+
+        for case, mutate in cases.items():
+            with self.subTest(case=case):
+                self.setUp()
+                mutate(self)
+
+                with self.assertRaises(ValueError):
+                    self.verify()
 
 
 class CompareTests(unittest.TestCase):

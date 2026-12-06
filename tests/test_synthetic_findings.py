@@ -106,50 +106,95 @@ class SyntheticTests(unittest.TestCase):
             self.notes
         )
 
-    def test_positive_propagation(self):
+
+    def test_valid_synthetic_plaintext_experiment(self):
+        message_id = "synthetic-" + "a" * 32
+
+        self.run["synthetic_variant"] = "plaintext"
+        self.run["synthetic_message_id"] = message_id
+        self.receipt["extras"]["google.message_id"] = message_id
+
         result = self.evaluate()
+
         self.assertEqual(result["label"], "Potential exposure")
+        self.assertEqual(
+            result["measurement_quality"], "complete_within_scope"
+        )
+        self.assertEqual(result["problems"], [])
+        self.assertEqual(result["confirmed_fields"], [])
+        self.assertEqual(result["fcm_payloads"], 0)
+        self.assertEqual(result["marker_in_payload"], [])
+
         self.assertEqual(
             result["potential_exposure_fields"],
             ["message_body", "sender"]
         )
 
-    def test_never_confirmed_live_exposure(self):
+        fields = result["field_findings"]
+
+        self.assertEqual(
+            fields["sender"]["notification_hits"],
+            [{"field": "title", "form": "plain"}]
+        )
+
+        self.assertEqual(
+            fields["message_body"]["notification_hits"],
+            [{"field": "text", "form": "plain"}]
+        )
+
+    def test_legacy_routing_id_compatibility(self):
         result = self.evaluate()
-        self.assertEqual(result["confirmed_fields"], [])
-        self.assertEqual(result["fcm_payloads"], 0)
-        self.assertEqual(result["marker_in_payload"], [])
 
-    def test_field_mapping(self):
-        fields = self.evaluate()["field_findings"]
-        self.assertEqual(
-            fields["sender"]["notification_hits"][0]["field"],
-            "title"
-        )
-        self.assertEqual(
-            fields["message_body"]["notification_hits"][0]["field"],
-            "text"
+        self.assertEqual(result["label"], "Potential exposure")
+
+        self.assertIn(
+            "Legacy synthetic routing ID contains the body marker.",
+            result["limitations"]
         )
 
-    def test_missing_receipt(self):
-        self.receipt = None
-        self.assertEqual(self.evaluate()["label"], "Inconclusive")
 
-    def test_wrong_injected_value(self):
-        self.receipt["extras"]["text"] = "wrong"
-        self.assertEqual(self.evaluate()["label"], "Inconclusive")
+    def test_invalid_injection_receipts(self):
+        cases = {
+            "missing receipt":
+                lambda t: setattr(t, "receipt", None),
 
-    def test_foreign_receipt(self):
-        self.receipt["run_id"] = "another_run"
-        self.assertEqual(self.evaluate()["label"], "Inconclusive")
+            "wrong injected value":
+                lambda t: t.receipt["extras"].update(text="wrong"),
 
-    def test_notification_before_injection(self):
-        self.notes[1]["timestamp"] = self.ts(8)
-        self.assertEqual(self.evaluate()["label"], "Inconclusive")
+            "foreign receipt":
+                lambda t: t.receipt.update(run_id="another_run"),
 
-    def test_notification_after_window(self):
-        self.notes[1]["timestamp"] = self.ts(32)
-        self.assertEqual(self.evaluate()["label"], "Inconclusive")
+            "routing ID mismatch":
+                lambda t: t.run.update(
+                    synthetic_message_id="synthetic-" + "a" * 32
+                ),
+
+            "marker in routing ID":
+                lambda t: t.run.update(
+                    synthetic_message_id="synthetic-" + t.body
+                )
+        }
+
+        for case, mutate in cases.items():
+            with self.subTest(case=case):
+                self.setUp()
+                mutate(self)
+
+                self.assertEqual(
+                    self.evaluate()["label"], "Inconclusive"
+                )
+
+
+    def test_notification_outside_device_window(self):
+        for second in (8, 32):
+            with self.subTest(second=second):
+                self.setUp()
+                self.notes[1]["timestamp"] = self.ts(second)
+
+                self.assertEqual(
+                    self.evaluate()["label"], "Inconclusive"
+                )
+
 
     def test_no_notification(self):
         self.notes.pop()
@@ -162,36 +207,42 @@ class SyntheticTests(unittest.TestCase):
             ["message_body"]
         )
 
-    def test_missing_lifecycle(self):
-        self.events.pop()
-        self.assertEqual(self.evaluate()["label"], "Inconclusive")
+
+    def test_incomplete_synthetic_measurement(self):
+        cases = {
+            "missing lifecycle":
+                lambda t: t.events.pop(),
+
+            "agent failure":
+                lambda t: t.run["errors"].append("Agent failure"),
+
+            "missing device window":
+                lambda t: t.run.pop("device_notification_window"),
+
+            "invalid device window":
+                lambda t: t.run["device_notification_window"].update(
+                    end_epoch_exclusive=0
+                )
+        }
+
+        for case, mutate in cases.items():
+            with self.subTest(case=case):
+                self.setUp()
+                mutate(self)
+
+                self.assertEqual(
+                    self.evaluate()["label"], "Inconclusive"
+                )
 
     def test_static_identity_mismatch(self):
         self.run["environment"]["base_apk_sha256"] = "different"
         self.assertEqual(self.evaluate()["label"], "Inconclusive")
 
-    def test_collection_failure(self):
-        self.run["errors"].append("Agent failure")
-        self.assertEqual(self.evaluate()["label"], "Inconclusive")
 
     def test_foreign_notification(self):
         self.notes[1]["package"] = "com.example.other"
         self.assertEqual(self.evaluate()["label"], "Inconclusive")
 
-    def test_missing_device_window(self):
-        del self.run["device_notification_window"]
-        self.assertEqual(
-            self.evaluate()["label"], "Inconclusive"
-        )
-
-    def test_invalid_device_window(self):
-        window = self.run["device_notification_window"]
-        window["end_epoch_exclusive"] = (
-            window["start_epoch_inclusive"] - 1
-        )
-        self.assertEqual(
-            self.evaluate()["label"], "Inconclusive"
-        )
 
     def test_independent_clock_domains(self):
         # Android runs nine seconds behind the host.
@@ -231,21 +282,22 @@ class SyntheticTests(unittest.TestCase):
             "omitted_by_design"
         )
 
-    def test_minimal_receipt_contains_unexpected_body(self):
-        self.make_minimal()
-        self.receipt["extras"]["text"] = self.body
 
-        self.assertEqual(
-            self.evaluate()["label"], "Inconclusive"
-        )
+    def test_minimal_variant_rejects_unexpected_body(self):
+        for location in ("receipt", "notification"):
+            with self.subTest(location=location):
+                self.setUp()
+                self.make_minimal()
 
-    def test_omitted_marker_unexpectedly_observed(self):
-        self.make_minimal()
-        self.notes[1]["text"] = self.body
+                if location == "receipt":
+                    self.receipt["extras"]["text"] = self.body
+                else:
+                    self.notes[1]["text"] = self.body
 
-        self.assertEqual(
-            self.evaluate()["label"], "Inconclusive"
-        )
+                self.assertEqual(
+                    self.evaluate()["label"], "Inconclusive"
+                )
+
 
     def test_unknown_variant(self):
         self.run["synthetic_variant"] = "unknown"
@@ -254,41 +306,6 @@ class SyntheticTests(unittest.TestCase):
             self.evaluate()["label"], "Inconclusive"
         )
 
-    def test_plaintext_variant_unchanged(self):
-        self.run["synthetic_variant"] = "plaintext"
-
-        self.assertEqual(
-            self.evaluate()["potential_exposure_fields"],
-            ["message_body", "sender"]
-        )
-
-    def test_independent_routing_id(self):
-        message_id = "synthetic-" + "a" * 32
-        self.run["synthetic_message_id"] = message_id
-        self.receipt["extras"]["google.message_id"] = message_id
-
-        self.assertEqual(
-            self.evaluate()["label"], "Potential exposure"
-        )
-
-    def test_routing_id_mismatch(self):
-        self.run["synthetic_message_id"] = (
-            "synthetic-" + "a" * 32
-        )
-
-        self.assertEqual(
-            self.evaluate()["label"], "Inconclusive"
-        )
-
-    def test_marker_in_routing_id_rejected(self):
-        message_id = "synthetic-" + self.body
-
-        self.run["synthetic_message_id"] = message_id
-        self.receipt["extras"]["google.message_id"] = message_id
-
-        self.assertEqual(
-            self.evaluate()["label"], "Inconclusive"
-        )
 
     def test_reject_live_mode(self):
         self.run["delivery_mode"] = "live"

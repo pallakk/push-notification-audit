@@ -9,15 +9,23 @@ from auditor.contract import (
 
 class EvidenceContractTests(unittest.TestCase):
 
-    def test_default_plan(self):
+
+    def test_default_evidence_contract(self):
         plan = build_evidence_plan()
 
         self.assertEqual(plan["schema_version"], SCHEMA_VERSION)
         self.assertEqual(plan["delivery_mode"], "live")
         self.assertEqual(
-            set(plan["planted_values"]),
-            {"message_body"}
+            set(plan["planted_values"]), {"message_body"}
         )
+
+        body = plan["planted_values"]["message_body"]
+
+        self.assertEqual(plan["marker"], body["value"])
+        self.assertEqual(plan["planted_value"], body["value"])
+        self.assertEqual(body["placement_status"], "planned")
+        self.assertEqual(plan["trigger"]["status"], "pending")
+        self.assertIsNone(plan["trigger"]["message_id"])
 
     def test_multiple_fields(self):
         plan = build_evidence_plan(
@@ -56,22 +64,6 @@ class EvidenceContractTests(unittest.TestCase):
 
         self.assertEqual(len(markers), 100)
 
-    def test_legacy_marker_aliases(self):
-        plan = build_evidence_plan()
-
-        primary = plan["planted_values"]["message_body"]["value"]
-
-        self.assertEqual(plan["marker"], primary)
-        self.assertEqual(plan["planted_value"], primary)
-
-    def test_trigger_initially_unconfirmed(self):
-        plan = build_evidence_plan()
-
-        self.assertEqual(plan["trigger"]["status"], "pending")
-        self.assertIsNone(plan["trigger"]["message_id"])
-
-        for field in plan["planted_values"].values():
-            self.assertEqual(field["placement_status"], "planned")
 
     def test_synthetic_provenance(self):
         plan = build_evidence_plan("synthetic")
