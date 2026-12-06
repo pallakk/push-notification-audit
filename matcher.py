@@ -23,6 +23,7 @@ from pathlib import Path
 
 from auditor.contract import SCHEMA_VERSION
 from auditor.findings import evaluate_controlled
+from auditor.synthetic_findings import evaluate_synthetic
 from auditor.third_party import evaluate_third_party
 from auditor.metadata_findings import verify_metadata
 from auditor.metadata_check import correlated_snapshots
@@ -228,6 +229,37 @@ def match_run(run_dir: Path) -> dict:
         if schema != SCHEMA_VERSION:
             return inconclusive_report(
                 run_dir, run, "Unsupported evidence schema"
+            )
+
+        if run.get("delivery_mode") == "synthetic":
+
+            if read_jsonl(run_dir / "fcm.jsonl"):
+                return inconclusive_report(
+                    run_dir, run,
+                    "Unexpected live evidence in synthetic run"
+                )
+
+            injection_path = run_dir / "injection.json"
+
+            receipt = (
+                json.loads(
+                    injection_path.read_text(
+                        encoding="utf-8-sig"
+                    )
+                )
+                if injection_path.is_file()
+                else None
+            )
+
+            return evaluate_synthetic(
+                run,
+                receipt,
+                read_jsonl(
+                    run_dir / "synthetic_events.jsonl"
+                ),
+                read_jsonl(
+                    run_dir / "notifications.jsonl"
+                )
             )
 
         if run.get("delivery_mode") != "live":

@@ -1,7 +1,8 @@
 import Java from 'frida-java-bridge';
 
 rpc.exports = {
-    inject(marker) {
+    inject(marker, senderMarker = 'SyntheticAudit', variant = 'plaintext',
+        messageId = 'synthetic-' + Date.now()) {
         return new Promise((resolve, reject) => {
             Java.perform(() => {
                 try {
@@ -78,12 +79,16 @@ rpc.exports = {
                                                     'java.lang.String'
                                                 );
 
-                                                put.call(intent, 'sender', 'SyntheticAudit');
-                                                put.call(intent, 'text', marker);
+                                                put.call(intent, 'sender', senderMarker);
+                                                if (variant === 'plaintext') {
+                                                    put.call(intent, 'text', marker);
+                                                } else if (variant !== 'minimal') {
+                                                    throw new Error('Unsupported synthetic variant');
+                                                }
                                                 put.call(
                                                     intent,
                                                     'google.message_id',
-                                                    'synthetic-' + marker
+                                                    messageId
                                                 );
 
                                                 console.log('[DEBUG] Invoking Firebase handleIntent');
@@ -99,8 +104,9 @@ rpc.exports = {
                                                     planted_value: marker,
                                                     entrypoint: 'FirebaseMessagingService.handleIntent',
                                                     extras: {
-                                                        sender: 'SyntheticAudit',
-                                                        text: marker
+                                                        sender: senderMarker,
+                                                        ...(variant === 'plaintext' ? { text: marker } : {}),
+                                                        'google.message_id': messageId
                                                     }
                                                 });
                                             } catch (e) {
