@@ -34,6 +34,15 @@ def load_config(path):
         if type(value) is not int or not lo <= value <= hi:
             raise AuditError(f'{name} must be an integer in [{lo}, {hi}].')
         cfg[name] = value
+    cfg.setdefault('delivery_mode', 'live')
+    cfg.setdefault('app_state', 'unknown')
+
+    if cfg['delivery_mode'] != 'live':
+        raise AuditError('Only live delivery is currently implemented.')
+
+    if cfg['app_state'] not in ('foreground', 'background', 'killed', 'unknown'):
+        raise AuditError('Invalid app_state.')
+
     flow = cfg.get('maestro_flow')
     if flow is not None and (not isinstance(flow, str) or not flow.strip()):
         raise AuditError('maestro_flow must be a path or null.')
@@ -110,6 +119,15 @@ def execute(args):
             'started_at': utc(), 'device': device.serial, 'status': 'initializing',
             'mode': 'maestro' if cfg.get('maestro_flow') else 'manual', 'observe_seconds': cfg['observe_seconds'],
             'limitations': ['Main-process SDK hook only; startup and reconnection gaps possible.', 'Notification posting does not establish FCM origin.', 'Marker absence is not proof of privacy or encryption.']}
+    meta.update({
+        'schema_version': 2,
+        'delivery_mode': cfg['delivery_mode'],
+        'app_state_requested': cfg['app_state'],
+        'app_state': 'unknown',
+        'app_state_verified': False,
+        'planted_value': marker
+    })
+
     def save_meta(): (out / 'run.json').write_text(json.dumps(meta, indent=2), encoding='utf-8')
     errors = []
     interrupted = False
