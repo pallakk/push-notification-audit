@@ -23,6 +23,8 @@ from pathlib import Path
 
 from auditor.contract import SCHEMA_VERSION
 from auditor.findings import evaluate_controlled
+from auditor.coverage import summarize_sources
+from auditor.notification_coverage import summarize_notifications
 
 ALERT_FIELDS = ("title", "text", "bigText", "subText", "textLines")
 
@@ -254,6 +256,28 @@ def match_run(run_dir: Path) -> dict:
 
         result = evaluate_controlled(
             run, receipt, fcm, notifications
+        )
+
+        result["instrumentation_coverage"] = summarize_sources(
+            run, fcm
+        )
+
+        result["notification_coverage"] = summarize_notifications(
+            run, notifications
+        )
+
+        result["app_state_verified"] = run.get(
+            "app_state_verified", False
+        )
+
+        environment = run.get("environment") or {}
+
+        result["base_apk_sha256"] = environment.get(
+            "base_apk_sha256"
+        )
+
+        result["apk_set_sha256"] = environment.get(
+            "apk_set_sha256"
         )
 
         # Preserve the original CLI's output interface.

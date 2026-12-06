@@ -12,6 +12,12 @@ from .device import Device, AuditError, ROOT, validate_package
 from .events import Events, utc, read_events
 from .listener import Listener
 from .resilient import Collector
+from .fingerprint import fingerprint_installed_apks
+from .app_state import (
+    sample_app_state,
+    prepare_manual_state,
+    summarize_app_state,
+)
 from .contract import (
     build_evidence_plan,
     validate_marker_fields,
@@ -149,6 +155,8 @@ def execute(args):
     listener = None
     fcm_events = None
     observation_start = observation_end = None
+    state_samples = []
+    observation_completed = False
     try:
         save_meta()
         print(f'[RUN] {out}\n[MARKER] {marker}', flush=True)
@@ -160,6 +168,24 @@ def execute(args):
             )
 
         meta['environment'] = device.preflight(cfg['package'], args.server, args.start_server)
+        meta['environment'].update(
+            fingerprint_installed_apks(
+                device, cfg['package']
+            )
+        )
+
+        print(
+            '[APK] Installed APK count:',
+            meta['environment']['apk_count'],
+            flush=True
+        )
+
+        print(
+            '[APK] Base SHA-256:',
+            meta['environment']['base_apk_sha256'],
+            flush=True
+        )
+
         meta['device_clock_offset_seconds'] = round(device_epoch(device) - time.time(), 3)
         save_meta()
         listener = Listener(device, run_id, cfg['package'])
@@ -172,6 +198,27 @@ def execute(args):
         collector.start()
         if not collector.ready.wait(35):
             raise AuditError('FCM hook did not become ready within 35 seconds; no scenario was executed.')
+        if cfg.get('maestro_flow'):
+            initial_state = sample_app_state(
+                device, cfg['package']
+            )
+        else:
+            initial_state = prepare_manual_state(
+                device, cfg['package'], cfg['app_state']
+            )
+
+        state_samples.append(initial_state)
+
+        print(
+            f"[STATE] Initial: {initial_state['state']}",
+            flush=True
+        )
+
+        if not collector.ready.is_set():
+            raise AuditError(
+                'Collector lost readiness during state preparation'
+            )
+
         observation_start = device_epoch(device)
         meta['observation_started_at'] = utc()
         meta['status'] = 'observing'
@@ -193,9 +240,23 @@ def execute(args):
             print('[MANUAL] Use only controlled test accounts. Leave receiver in desired app state.', flush=True)
         print(f'[RUN] Observing for {cfg["observe_seconds"]} seconds.', flush=True)
         deadline = time.monotonic() + cfg['observe_seconds']
+        next_sample = time.monotonic()
+
         while time.monotonic() < deadline:
+            if time.monotonic() >= next_sample:
+                state_samples.append(
+                    sample_app_state(device, cfg['package'])
+                )
+                next_sample = time.monotonic() + 5
+
             time.sleep(min(1, max(0, deadline-time.monotonic())))
+
+        state_samples.append(
+            sample_app_state(device, cfg['package'])
+        )
+
         fcm_events.emit('observation_finished')
+        observation_completed = True
     except KeyboardInterrupt:
         interrupted = True
         print('[RUN] Interrupted; preserving local observations.', flush=True)
@@ -223,6 +284,23 @@ def execute(args):
         except Exception as e:
             errors.append(f'Evidence parsing failed: {e}')
             meta.update(status='failed', errors=errors)
+        meta.update(summarize_app_state(
+            state_samples,
+            cfg['app_state'],
+            observation_completed
+        ))
+
+        meta['limitations'].append(
+            'App state is sampled, not continuously observed; '
+            'background means running but not top-resumed.'
+        )
+
+        print(
+            f"[STATE] Observed: {meta['app_state']}; "
+            f"verified={meta['app_state_verified']}",
+            flush=True
+        )
+
         meta['finished_at'] = utc()
         try: save_meta()
         finally: lock.unlink(missing_ok=True)

@@ -5,6 +5,7 @@ import time
 from .device import HOOK
 
 PREFIX = '[FRIDA FCM SDK] '
+BUNDLE_PREFIX = '[FRIDA FCM BUNDLE] '
 
 class Collector:
     def __init__(self, device, package, marker, events, *, hook_timeout=20):
@@ -81,6 +82,62 @@ class Collector:
                             self.events.emit('parse_error', error=str(e), pid=pid)
                             hook_failed.set()
                             self.ready.clear()
+                    elif message.startswith(BUNDLE_PREFIX):
+                        try:
+                            payload = json.loads(
+                                message[len(BUNDLE_PREFIX):]
+                            )
+
+                            self.events.emit(
+                                'fcm_bundle_candidate',
+                                pid=pid,
+                                payload=payload,
+                                delivery_mode='live',
+                                instrumentation_source='basebundle_keyset'
+                            )
+
+                            print(
+                                '[FCM] Candidate bundle observed',
+                                flush=True
+                            )
+
+                        except Exception as e:
+                            self.events.emit(
+                                'bundle_parse_error',
+                                pid=pid,
+                                error=str(e)
+                            )
+
+                    elif message == '[FRIDA BUNDLE READY]':
+                        self.events.emit(
+                            'bundle_hook_ready', pid=pid
+                        )
+
+                        print(
+                            '[FRIDA] Secondary bundle hook ready',
+                            flush=True
+                        )
+
+                    elif message.startswith('[FRIDA BUNDLE UNAVAILABLE]'):
+                        self.events.emit(
+                            'bundle_hook_unavailable',
+                            pid=pid,
+                            reason=message
+                        )
+
+                    elif message.startswith('[FRIDA BUNDLE ERROR]'):
+                        self.events.emit(
+                            'bundle_hook_error',
+                            pid=pid,
+                            error=message
+                        )
+
+                    elif message == '[FRIDA BUNDLE LIMIT]':
+                        self.events.emit(
+                            'bundle_capture_limit',
+                            pid=pid
+                        )
+
                     elif 'hook installed' in message:
                         self.events.emit('hook_ready', pid=pid)
                         self.ready.set()
