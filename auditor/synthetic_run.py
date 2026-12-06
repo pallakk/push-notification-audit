@@ -11,7 +11,8 @@ from pathlib import Path
 import frida
 
 from .contract import build_evidence_plan
-from .device import Device
+from .device import Device, ROOT
+from .device_lock import device_run_lock
 from .events import Events, utc, read_events
 from .fingerprint import fingerprint_installed_apks
 from .listener import Listener
@@ -19,7 +20,7 @@ from .findings import marker_hits, ALERT_FIELDS
 
 PACKAGE = "com.sfgg.pushtest"
 
-BUNDLE = Path("frida/build/synthetic_agent.bundle.js")
+BUNDLE = ROOT / "frida/build/synthetic_agent.bundle.js"
 
 FIELD_MAP = {
     "message_body": "text",
@@ -38,15 +39,23 @@ def save_json(path, value):
     temporary.replace(path)
 
 
-def collect(args):
+def collect(args, *, run_id=None, lock_held=False):
 
-    run_id = (
+    run_id = run_id or (
         datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         + "_"
         + uuid.uuid4().hex[:10]
     )
 
-    out = Path("runs") / run_id
+    with device_run_lock(
+        args.device, run_id, already_held=lock_held
+    ):
+        return _collect(args, run_id)
+
+
+def _collect(args, run_id):
+
+    out = ROOT / "runs" / run_id
     out.mkdir(parents=True, exist_ok=False)
 
     run = {

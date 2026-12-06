@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from .device import Device, AuditError, ROOT, validate_package
 from .events import Events, utc, read_events
+from .device_lock import device_run_lock
 from .listener import Listener
 from .resilient import Collector
 from .fingerprint import fingerprint_installed_apks
@@ -120,10 +121,22 @@ def device_epoch(device):
     return float(device.shell('date +%s'))
 
 
-def execute(args):
+def execute(args, *, run_id=None, lock_held=False):
+
+    run_id = run_id or (
+        datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ_')
+        + uuid.uuid4().hex[:10]
+    )
+
+    with device_run_lock(
+        args.device, run_id, already_held=lock_held
+    ):
+        return _execute(args, run_id)
+
+
+def _execute(args, run_id):
     cfg = load_config(args.config)
     device = Device(args.device, args.adb)
-    run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ_') + uuid.uuid4().hex[:10]
     evidence_plan = build_evidence_plan(
         delivery_mode=cfg['delivery_mode'],
         fields=cfg['marker_fields']
@@ -131,12 +144,6 @@ def execute(args):
     marker = evidence_plan['marker']
     out = ROOT / 'runs' / run_id
     out.mkdir(parents=True, exist_ok=False)
-    lock = ROOT / 'runs' / (device.serial + '.lock')
-    try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError as e:
-        raise AuditError(f'Another run may be using this emulator: {lock}. Remove stale lock only after checking no other audit is running.') from e
-    with os.fdopen(fd, 'w') as f: f.write(run_id + '\n')
     meta = {'run_id': run_id, 'package': cfg['package'], 'scenario': cfg['scenario'], 'marker': marker,
             'started_at': utc(), 'device': device.serial, 'status': 'initializing',
             'mode': 'maestro' if cfg.get('maestro_flow') else 'manual', 'observe_seconds': cfg['observe_seconds'],
@@ -302,8 +309,7 @@ def execute(args):
         )
 
         meta['finished_at'] = utc()
-        try: save_meta()
-        finally: lock.unlink(missing_ok=True)
+        save_meta()
         print(f'[RESULT] {meta["status"]}\n[RESULT] {out / "run.json"}', flush=True)
     return 130 if interrupted else (1 if meta['status'] in ('failed','partial_coverage') else 0)
 

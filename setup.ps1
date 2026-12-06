@@ -26,7 +26,9 @@
 
     [string]$SdkRoot = "",
 
-    [string]$PythonExe = ""
+    [string]$PythonExe = "",
+
+    [switch]$InstallPrerequisites
 )
 
 $ErrorActionPreference = "Stop"
@@ -72,6 +74,12 @@ try {
     Write-Host "[CONFIG] Serial: $Serial"
 
     Write-Host "`n=== 1/6: Host dependencies ==="
+
+    & "$Repo\scripts\bootstrap_prerequisites.ps1" `
+        -PythonExe $PythonExe `
+        -InstallPrerequisites:$InstallPrerequisites
+
+    $PythonExe = $env:AUDIT_BOOTSTRAP_PYTHON
 
     $HostOptions = @{}
 
