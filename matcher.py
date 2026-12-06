@@ -21,6 +21,9 @@ import sys
 import urllib.parse
 from pathlib import Path
 
+from auditor.contract import SCHEMA_VERSION
+from auditor.findings import evaluate_controlled
+
 ALERT_FIELDS = ("title", "text", "bigText", "subText", "textLines")
 
 
@@ -28,7 +31,7 @@ def read_jsonl(path: Path) -> list[dict]:
     if not path.exists():
         return []
     rows = []
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
         line = line.strip()
         if line:
             try:
@@ -87,10 +90,10 @@ def check_collection(run: dict, fcm: list[dict], notes: list[dict]) -> list[str]
     return problems
 
 
-def match_run(run_dir: Path) -> dict:
+def match_legacy_run(run_dir: Path) -> dict:
     run_file = run_dir / "run.json"
     try:
-        run = json.loads(run_file.read_text())
+        run = json.loads(run_file.read_text(encoding="utf-8-sig"))
     except (FileNotFoundError, json.JSONDecodeError):
         run = {}
     fcm = read_jsonl(run_dir / "fcm.jsonl")
@@ -151,6 +154,156 @@ def match_run(run_dir: Path) -> dict:
         "problems": problems,
         "notes": notes_out,
     }
+
+
+
+def inconclusive_report(run_dir, run, reason):
+    """Fail closed when evidence cannot be evaluated."""
+    return {
+        "run_id": run.get("run_id", run_dir.name),
+        "package": run.get("package"),
+        "app_version": None,
+        "delivery_mode": run.get("delivery_mode", "unknown"),
+        "app_state": run.get("app_state", "unknown"),
+        "measurement_quality": "inconclusive",
+        "marker": run.get("marker"),
+        "label": "Inconclusive",
+        "marker_in_payload": [],
+        "marker_in_alert": [],
+        "fcm_payloads": 0,
+        "alerts": 0,
+        "confirmed_fields": [],
+        "field_findings": {},
+        "problems": [reason],
+        "notes": []
+    }
+
+
+def match_run(run_dir: Path) -> dict:
+    """Dispatch experiments according to their evidence schema."""
+    run_dir = Path(run_dir)
+    run = {}
+
+    try:
+        run = json.loads(
+            (run_dir / "run.json").read_text(
+                encoding="utf-8-sig"
+            )
+        )
+
+        if not isinstance(run, dict):
+            return inconclusive_report(
+                run_dir, {}, "Invalid run metadata"
+            )
+
+        schema = run.get("schema_version")
+
+        # Retain historical results, but do not make negative
+        # privacy claims using the older correlation model.
+        if schema in (None, 1, 2):
+            result = match_legacy_run(run_dir)
+
+            result["measurement_quality"] = "legacy_unverified"
+
+            result["notes"].append(
+                "Legacy evidence: does not satisfy v3 "
+                "correlation and provenance requirements"
+            )
+
+            if result["label"] == "No exposure observed":
+                result["label"] = "Inconclusive"
+
+                result["problems"].append(
+                    "Legacy evidence insufficient for "
+                    "negative exposure findings"
+                )
+
+            return result
+
+        if schema != SCHEMA_VERSION:
+            return inconclusive_report(
+                run_dir, run, "Unsupported evidence schema"
+            )
+
+        if run.get("delivery_mode") != "live":
+            return inconclusive_report(
+                run_dir, run,
+                "Synthetic evaluation not implemented yet"
+            )
+
+        if run.get("package") != "com.sfgg.pushtest":
+            return inconclusive_report(
+                run_dir, run,
+                "Third-party correlation not implemented yet"
+            )
+
+        receipt_path = run_dir / "trigger.json"
+
+        receipt = (
+            json.loads(
+                receipt_path.read_text(encoding="utf-8-sig")
+            )
+            if receipt_path.exists()
+            else None
+        )
+
+        fcm = read_jsonl(run_dir / "fcm.jsonl")
+        notifications = read_jsonl(
+            run_dir / "notifications.jsonl"
+        )
+
+        result = evaluate_controlled(
+            run, receipt, fcm, notifications
+        )
+
+        # Preserve the original CLI's output interface.
+        payload_hits = []
+        alert_hits = []
+
+        for name, field in result["field_findings"].items():
+            for hit in field["payload_hits"]:
+                payload_hits.append(
+                    f"{name}: {hit['field']} ({hit['form']})"
+                )
+
+            for hit in field["notification_hits"]:
+                alert_hits.append(
+                    f"{name}: {hit['field']} ({hit['form']})"
+                )
+
+        result.update({
+            "schema_version": schema,
+            "app_version": (
+                run.get("environment") or {}
+            ).get("app_version"),
+            "app_state": run.get("app_state", "unknown"),
+            "marker": run.get("marker"),
+            "marker_in_payload": sorted(set(payload_hits)),
+            "marker_in_alert": sorted(set(alert_hits)),
+            "fcm_payloads": sum(
+                isinstance(e, dict)
+                and e.get("event") == "fcm_payload"
+                for e in fcm
+            ),
+            "alerts": sum(
+                isinstance(e, dict)
+                and e.get("event") == "notification_posted"
+                for e in notifications
+            ),
+            "notes": result["limitations"]
+        })
+
+        return result
+
+    except (
+        OSError, ValueError, KeyError,
+        TypeError, AttributeError
+    ) as e:
+        return inconclusive_report(
+            run_dir,
+            run if isinstance(run, dict) else {},
+            f"Evidence could not be evaluated: {e}"
+        )
 
 
 def main():

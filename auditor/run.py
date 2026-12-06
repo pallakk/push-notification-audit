@@ -12,6 +12,11 @@ from .device import Device, AuditError, ROOT, validate_package
 from .events import Events, utc, read_events
 from .listener import Listener
 from .resilient import Collector
+from .contract import (
+    build_evidence_plan,
+    validate_marker_fields,
+    DEFAULT_FIELDS,
+)
 
 
 def load_config(path):
@@ -42,6 +47,13 @@ def load_config(path):
 
     if cfg['app_state'] not in ('foreground', 'background', 'killed', 'unknown'):
         raise AuditError('Invalid app_state.')
+
+    try:
+        cfg['marker_fields'] = validate_marker_fields(
+            cfg.get('marker_fields', DEFAULT_FIELDS)
+        )
+    except ValueError as e:
+        raise AuditError(str(e)) from e
 
     flow = cfg.get('maestro_flow')
     if flow is not None and (not isinstance(flow, str) or not flow.strip()):
@@ -106,7 +118,11 @@ def execute(args):
     cfg = load_config(args.config)
     device = Device(args.device, args.adb)
     run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ_') + uuid.uuid4().hex[:10]
-    marker = 'FCM_AUDIT_' + uuid.uuid4().hex[:12].upper()
+    evidence_plan = build_evidence_plan(
+        delivery_mode=cfg['delivery_mode'],
+        fields=cfg['marker_fields']
+    )
+    marker = evidence_plan['marker']
     out = ROOT / 'runs' / run_id
     out.mkdir(parents=True, exist_ok=False)
     lock = ROOT / 'runs' / (device.serial + '.lock')
@@ -119,13 +135,11 @@ def execute(args):
             'started_at': utc(), 'device': device.serial, 'status': 'initializing',
             'mode': 'maestro' if cfg.get('maestro_flow') else 'manual', 'observe_seconds': cfg['observe_seconds'],
             'limitations': ['Main-process SDK hook only; startup and reconnection gaps possible.', 'Notification posting does not establish FCM origin.', 'Marker absence is not proof of privacy or encryption.']}
+    meta.update(evidence_plan)
     meta.update({
-        'schema_version': 2,
-        'delivery_mode': cfg['delivery_mode'],
         'app_state_requested': cfg['app_state'],
         'app_state': 'unknown',
-        'app_state_verified': False,
-        'planted_value': marker
+        'app_state_verified': False
     })
 
     def save_meta(): (out / 'run.json').write_text(json.dumps(meta, indent=2), encoding='utf-8')
@@ -138,6 +152,13 @@ def execute(args):
     try:
         save_meta()
         print(f'[RUN] {out}\n[MARKER] {marker}', flush=True)
+        for field, spec in meta['planted_values'].items():
+            print(
+                f"[PLANTED] {field}: {spec['value']} "
+                f"({spec['category']})",
+                flush=True
+            )
+
         meta['environment'] = device.preflight(cfg['package'], args.server, args.start_server)
         meta['device_clock_offset_seconds'] = round(device_epoch(device) - time.time(), 3)
         save_meta()

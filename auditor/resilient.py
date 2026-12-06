@@ -73,6 +73,8 @@ class Collector:
                             action = payload.get('action')
                             event = 'fcm_payload' if action in ('com.google.android.c2dm.intent.RECEIVE', 'com.google.firebase.messaging.RECEIVE_DIRECT_BOOT') else 'fcm_sdk_intent'
                             self.events.emit(event, pid=pid, payload=payload,
+                                             delivery_mode='live',
+                                             instrumentation_source='firebase_sdk_handle_intent',
                                              marker_found=contains(payload) if self.marker else None)
                             print(f'[FCM] Observed {event} (saved locally)', flush=True)
                         except Exception as e:

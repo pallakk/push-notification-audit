@@ -1,0 +1,12 @@
+﻿{
+  "package": "com.sfgg.pushtest",
+  "scenario": "controlled_encrypted_v3",
+  "delivery_mode": "live",
+  "app_state": "background",
+  "maestro_flow": null,
+  "observe_seconds": 120,
+  "marker_fields": {
+    "message_body": "content",
+    "sender": "metadata"
+  }
+}
