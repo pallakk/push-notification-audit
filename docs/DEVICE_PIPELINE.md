@@ -69,8 +69,8 @@ Statuses: `fcm_observed`, `notification_only_origin_unknown`, `inconclusive_no_e
 - [ ] App process dies/restarts during a test; `coverage_gap` and `coverage_restored` events are present. For a test app only, stop/relaunch it during an observation window; note that force-stop changes push delivery behavior.
 - [ ] Deliberate Frida/server failure produces failed/partial coverage, not a privacy verdict.
 - [ ] A no-event run remains inconclusive.
-- [ ] Maestro scenario completes and emits a report via Pallak's analysis code.
-- [ ] Teammate reproduces using clean checkout and docs.
+- [ ] (Optional, future work) Maestro scenario completes and emits a report via Pallak's analysis code. Without Maestro, live runs use manual mode.
+- [ ] Teammate reproduces using clean checkout and the top-level README.md (static mode on Mac; live/synthetic from a fresh folder on Windows).
 
 Unit tests are runnable with Python standard library and do not require an Android SDK or Frida session. They cover config validation, JSONL, summaries, interruption and heartbeat-gap classification. Live device attachment, APK compilation, listener grant, Maestro and actual delivery remain to be validated on the target machine.
 

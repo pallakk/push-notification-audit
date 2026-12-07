@@ -1,17 +1,17 @@
-﻿import time
+import time
 import uuid
 import json
 from pathlib import Path
 
 import frida
-from auditor.device import Device
+from auditor.device import Device, find_adb
 from auditor.listener import Listener
 
 PACKAGE = "com.sfgg.pushtest"
-ADB = r"C:\Users\Dell\AppData\Local\Android\Sdk\platform-tools\adb.exe"
+ADB = find_adb()
 
 device = Device("emulator-5554", ADB)
-device.preflight(PACKAGE, r"tools\frida\frida-server", True)
+device.preflight(PACKAGE, str(Path("tools") / "frida" / "frida-server"), True)
 
 run_id = "synthetic_smoke_" + uuid.uuid4().hex[:10]
 marker = "PLANT_" + uuid.uuid4().hex[:12].upper()

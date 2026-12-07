@@ -34,6 +34,49 @@ Entry template:
 
 > Dates below are when each step was confirmed done. Fix any date that's off.
 
+### 2026-12-06: README + reproducibility check
+**Who:** Pallak
+**What:**
+- Checked Disha's branch from a fresh copy: all 158 automated tests pass after just `pip install -r requirements.txt`.
+- Added a top-level `README.md`: static mode on any laptop, live and synthetic modes on Windows, and limits.
+- Removed a hardcoded path to Disha's laptop from `synthetic_smoke.py`.
+
+**Result:** Static mode runs anywhere. Live and synthetic modes are Windows only for now (setup scripts are PowerShell). Mac is not supported yet for device modes.
+**Evidence:** `README.md`, branch `pallak/readme-repro`
+**Blockers / follow-ups:** Clean-copy reproduction (see Next Steps).
+
+### 2026-12-06: Unified auditor tool
+**Who:** Disha
+**What:**
+- One-command setup (`setup.ps1`): Android SDK, rooted emulator, frida-server and notification listener, all automatic.
+- One entry point (`auditor.audit` / `audit.ps1`) with three modes: static, live and synthetic.
+- Capture of both the push inside the app (Frida) and the notification shown on screen (listener), with checks for gaps in coverage.
+- Merged Pallak's static analyzer and matcher; added static vs live comparison, combined reports and private-data redaction.
+- Ready-made test setups for our test app (leaky, encrypted, sync) and Discord (DM foreground/background, idle).
+
+**Result:** Researcher-facing tool working end to end on Disha's laptop.
+**Evidence:** branch `feat/automated-fcm-collector` (commits `a1191f8` to `3eb01c4`)
+
+### 2026-12-05: Static analyzer + matcher
+**Who:** Pallak
+**What:**
+- `analyzer.py`: reads an APK and lists the notification fields the app could use.
+- `matcher.py`: compares a captured run against those fields and labels exposure.
+- Ran static analysis on Discord and our test app, plus one match on a Dec 2 test run.
+
+**Result:** Analysis side of the tool done.
+**Evidence:** branch `pallak/analysis` (commit `d267beb`)
+
+### 2026-12-02: Final-week plan
+**Who:** Pallak, Disha
+**What:**
+- Final deliverable: an automated notification security auditor. Given an APK, it reports data exposure.
+- Two device modes: live FCM capture and account-free synthetic push injection, checked against each other on our test app and Discord.
+- Dropped health apps (notifications are hard to trigger); screening uses apps from the Samarin study instead.
+- Split: Disha owns device setup and data collection; Pallak owns static analysis, matching and reports.
+
+**Result:** Plan locked for Dec 7.
+
 ### 2026-11-04: Health/wellness app dataset plan + APK sourcing
 **Who:** Pallak, Disha
 **What:**
@@ -116,25 +159,16 @@ Entry template:
 
 ## Next Steps
 
-### Immediate (this week, Nov 16 to Nov 22)
-- [ ] **Discord capture:** Install the Discord APK on the emulator, send a message from Pallak's iPhone, capture the FCM payload with Frida. Save the raw payload. *(Disha runs, Pallak sends)*
-- [ ] **Run the scraper:** Generate the health/wellness app list (50 to 100 apps) with google-play-scraper and commit the CSV. *(Pallak)*
-- [ ] **FCM filter:** Check each app on Exodus for `RECEIVE` + `C2D_MESSAGE`, confirm a shortlist with jadx. *(TBD)*
-- [ ] **Commit what we have:** Frida hook script, sample captured payloads, and a short setup README so either of us can rerun it. *(Disha)*
-- [ ] **Pick 1 to 3 health apps** from the shortlist to test first.
-
-### Next (Nov 23 to Nov 30): build the experiment runner
-- [ ] **Collector:** One script that grabs both the FCM payload (Frida) and the displayed alert (notification listener).
-- [ ] **Scenario automation:** Use [Maestro](https://maestro.mobile.dev/) to replay app actions so tests can be repeated.
-- [ ] **Planted values:** Use synthetic accounts and fake test data so we can check if a planted value shows up in the payload.
-- [ ] **Report:** One output per run linking the scenario, captured data, app version, and test status (exposure found / not found / failed or inconclusive).
-
-### Final stretch (Dec 1 to Dec 7): evaluate, write up, demo
-- [ ] **Controlled app test:** Run our own test app with known revealing and minimal payloads across data, notification, and mixed message types, and across foreground, background, and app-not-running states.
-- [ ] **Interrupted capture test:** Deliberately break a capture and make sure it's reported as failed, not as "no leak."
-- [ ] **Real-app test:** Run on at least one independent health app (synthetic accounts, no backend access).
-- [ ] **Reliability check:** A second person (Pallak or Disha, whoever didn't run it) repeats a test from the docs alone.
+### Final night (Dec 6 to Dec 7)
+- [ ] **Merge:** Disha's PR (`feat/automated-fcm-collector`) into `main`, then this README branch, then close `pallak/analysis`. *(Pallak, Disha)*
+- [ ] **Static reproduction on a Mac:** fresh clone, follow only the README, run static mode on the Discord APK. *(Pallak)*
+- [ ] **Device reproduction:** fresh clone into a new folder, follow only the README, run one synthetic test and one live Discord test. *(Disha)*
+- [ ] **Tick the acceptance checklist** in `docs/DEVICE_PIPELINE.md` for what we actually verified.
 - [ ] **Documentation + demo** ready by **December 7**.
+
+### Future work
+- Mac/Linux support for live and synthetic modes.
+- Maestro flows so live tests don't need a message sent by hand.
 
 ### Minimum success
 A second researcher can repeat a test using our tool and docs and get the same result.
