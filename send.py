@@ -23,6 +23,12 @@ import firebase_admin
 from firebase_admin import credentials, messaging
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from auditor.trigger import (
+    prepare_controlled_trigger,
+    reserve_trigger,
+    record_acceptance,
+)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 KEY_FILE = os.path.join(HERE, "service-account.json")
 SHARED_KEY_FILE = os.path.join(HERE, "shared.key")  # AES key the receiver also needs
@@ -98,7 +104,36 @@ def main():
     p.add_argument("--text", default="hello from the toy app")
     p.add_argument("--dry-run", action="store_true",
                    help="FCM validates the message and key but does not deliver it")
+    p.add_argument(
+        "--audit-run",
+        help="Active controlled experiment directory"
+    )
     args = p.parse_args()
+
+    plan = None
+
+    if args.audit_run:
+        if args.dry_run:
+            p.error("--audit-run cannot be combined with --dry-run")
+
+        plan = prepare_controlled_trigger(
+            args.audit_run, args.mode
+        )
+
+        args.sender = plan["placements"]["sender"]["value"]
+        args.text = plan["placements"]["message_body"]["value"]
+
+        if args.mode == "encrypted" and not os.path.isfile(SHARED_KEY_FILE):
+            p.error("Existing receiver-compatible shared key required")
+
+        print("[AUDIT] Run:", plan["run_id"])
+        print("[AUDIT] Mode:", args.mode)
+
+        for field, placement in plan["placements"].items():
+            print(
+                "[AUDIT]", field,
+                placement["representation"]
+            )
 
     firebase_admin.initialize_app(credentials.Certificate(KEY_FILE))
 
@@ -109,7 +144,18 @@ def main():
     else:
         msg = send_sync(args.token)
 
+    if plan is not None:
+        reserve_trigger(args.audit_run, plan)
+
     message_id = messaging.send(msg, dry_run=args.dry_run)
+
+    if plan is not None:
+        receipt = record_acceptance(
+            args.audit_run, plan, message_id
+        )
+
+        print("[AUDIT] Firebase accepted:", receipt["message_id"])
+        print("[AUDIT] Acceptance receipt saved")
     if args.dry_run:
         print(f"[{args.mode}] DRY RUN ok (not delivered): {message_id}")
         return

@@ -1,0 +1,32 @@
+{
+  "name": "push-notification-audit",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build:frida": "npm run build:frida:live && npm run build:frida:synthetic",
+    "build:frida:live": "frida-compile frida/agents/firebase_agent.js -o frida/build/firebase_agent.bundle.js -S",
+    "build:frida:synthetic": "frida-compile frida/agents/synthetic_agent.js -o frida/build/synthetic_agent.bundle.js -S",
+    "prebuild:frida:live": "node -e \"require('fs').mkdirSync('frida/build', {recursive: true})\"",
+    "prebuild:frida:synthetic": "node -e \"require('fs').mkdirSync('frida/build', {recursive: true})\""
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pallakk/push-notification-audit.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/pallakk/push-notification-audit/issues"
+  },
+  "homepage": "https://github.com/pallakk/push-notification-audit#readme",
+  "dependencies": {
+    "frida-java-bridge": "^7.0.13"
+  },
+  "devDependencies": {
+    "frida-compile": "^19.1.0"
+  }
+}

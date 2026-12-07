@@ -1,0 +1,11 @@
+﻿{
+  "package": "com.discord",
+  "scenario": "discord_idle_background",
+  "delivery_mode": "live",
+  "app_state": "background",
+  "maestro_flow": null,
+  "observe_seconds": 60,
+  "marker_fields": {
+    "message_body": "content"
+  }
+}

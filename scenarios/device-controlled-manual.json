@@ -1,0 +1,6 @@
+{
+  "package": "com.sfgg.pushtest",
+  "scenario": "controlled_fcm_manual_trigger",
+  "maestro_flow": null,
+  "observe_seconds": 120
+}

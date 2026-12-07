@@ -1,0 +1,6 @@
+{
+  "package": "org.iggymedia.periodtracker",
+  "scenario": "flo_manual_observation",
+  "maestro_flow": null,
+  "observe_seconds": 60
+}

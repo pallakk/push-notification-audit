@@ -1,0 +1,165 @@
+﻿param(
+    [string]$PythonExe = "",
+
+    [string]$VenvRoot = ""
+)
+
+$ErrorActionPreference = "Stop"
+
+$Repo = Split-Path $PSScriptRoot -Parent
+
+# Locate a compatible Python installation.
+
+if (-not $PythonExe) {
+
+    $Launcher = Get-Command py.exe -ErrorAction SilentlyContinue
+
+    if ($Launcher) {
+        $Detected = & $Launcher.Source -3.13 -c `
+            'import sys; print(sys.executable)'
+
+        if ($LASTEXITCODE -eq 0) {
+            $PythonExe = "$Detected".Trim()
+        }
+    }
+
+    if (-not $PythonExe) {
+
+        $Command = Get-Command python.exe `
+            -ErrorAction SilentlyContinue
+
+        if (-not $Command) {
+            throw "Python 3.13 x64 is required."
+        }
+
+        $PythonExe = $Command.Source
+    }
+}
+
+if (-not (Test-Path $PythonExe)) {
+    throw "Python executable not found: $PythonExe"
+}
+
+function Test-PythonVersion {
+    param([string]$Executable)
+
+    & $Executable -c `
+        'import sys, struct; raise SystemExit(0 if sys.version_info[:2] == (3, 13) and struct.calcsize(chr(80)) == 8 else 1)'
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Python 3.13 x64 is required."
+    }
+}
+
+Test-PythonVersion $PythonExe
+
+& $PythonExe --version
+
+# Create or reuse a repository-local virtual environment.
+
+if (-not $VenvRoot) {
+    $VenvRoot = Join-Path $Repo ".venv"
+}
+
+$VenvRoot = [System.IO.Path]::GetFullPath($VenvRoot)
+
+$VenvPython = Join-Path $VenvRoot "Scripts\python.exe"
+
+if (-not (Test-Path $VenvPython)) {
+
+    Write-Host "[CREATE] Python virtual environment"
+
+    & $PythonExe -m venv $VenvRoot
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Virtual environment creation failed."
+    }
+
+} else {
+    Write-Host "[REUSE] Python virtual environment"
+}
+
+Test-PythonVersion $VenvPython
+
+# Install Python requirements.
+
+Write-Host "`n[INSTALL] Python dependencies"
+
+& $VenvPython -m pip install `
+    -r "$Repo\requirements.txt"
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Python dependency installation failed."
+}
+
+& $VenvPython -m pip check
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Python dependency consistency check failed."
+}
+
+Write-Host "[PASS] Python dependencies"
+
+# Locate Node and npm.
+
+$Node = Get-Command node.exe -ErrorAction SilentlyContinue
+$Npm = Get-Command npm.cmd -ErrorAction SilentlyContinue
+
+if (-not $Node -or -not $Npm) {
+    throw "Node.js and npm are required."
+}
+
+& $Node.Source --version
+& $Npm.Source --version
+
+Push-Location $Repo
+
+try {
+
+    Write-Host "`n[INSTALL] Locked Node dependencies"
+
+    & $Npm.Source ci
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Node dependency installation failed."
+    }
+
+    Write-Host "`n[BUILD] Frida agents"
+
+    & $Npm.Source run build:frida
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Frida agent compilation failed."
+    }
+
+    foreach ($Bundle in @(
+        "frida\build\firebase_agent.bundle.js",
+        "frida\build\synthetic_agent.bundle.js"
+    )) {
+        if (-not (Test-Path $Bundle)) {
+            throw "Missing compiled bundle: $Bundle"
+        }
+    }
+
+    Write-Host "`n=== Automated tests ==="
+
+    & $VenvPython -m unittest discover -s tests -q
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Automated tests failed."
+    }
+
+} finally {
+    Pop-Location
+}
+
+Write-Host "`n=== Installed Frida version ==="
+
+& $VenvPython -c 'import frida; print(frida.__version__)'
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Frida import failed."
+}
+
+Write-Host "`n[PASS] Host dependency bootstrap complete"
+Write-Host "[PYTHON] $VenvPython"

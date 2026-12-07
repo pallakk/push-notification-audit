@@ -1,0 +1,11 @@
+﻿{
+  "package": "com.discord",
+  "scenario": "discord_dm_foreground",
+  "delivery_mode": "live",
+  "app_state": "foreground",
+  "maestro_flow": null,
+  "observe_seconds": 60,
+  "marker_fields": {
+    "message_body": "content"
+  }
+}
