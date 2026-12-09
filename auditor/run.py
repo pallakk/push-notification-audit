@@ -4,14 +4,16 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from .app_identity import matching_apk_metadata
 from .device import Device, AuditError, ROOT, validate_package
 from .events import Events, utc, read_events
 from .device_lock import device_run_lock
-from .listener import Listener
+from .listener import Listener, device_notification_window, listener_active_at
 from .resilient import Collector
 from .fingerprint import fingerprint_installed_apks
 from .app_state import (
@@ -55,10 +57,19 @@ def load_config(path):
     if cfg['app_state'] not in ('foreground', 'background', 'killed', 'unknown'):
         raise AuditError('Invalid app_state.')
 
+    cfg.setdefault('experiment_type', 'messaging')
+    if cfg['experiment_type'] not in ('messaging', 'custom_inputs', 'exploratory'):
+        raise AuditError('Invalid live experiment_type.')
+    cfg.setdefault('trigger_type', 'manual')
+    if cfg['trigger_type'] not in ('manual', 'scheduled', 'passive'):
+        raise AuditError('Invalid trigger_type.')
     try:
-        cfg['marker_fields'] = validate_marker_fields(
-            cfg.get('marker_fields', DEFAULT_FIELDS)
-        )
+        if cfg['experiment_type'] == 'messaging':
+            cfg['marker_fields'] = validate_marker_fields(
+                cfg.get('marker_fields', DEFAULT_FIELDS)
+            )
+        else:
+            cfg['marker_fields'] = validate_marker_fields(cfg['marker_fields']) if cfg.get('marker_fields') else {}
     except ValueError as e:
         raise AuditError(str(e)) from e
 
@@ -118,7 +129,7 @@ def heartbeat_problem(rows, start, end):
 
 
 def device_epoch(device):
-    return float(device.shell('date +%s'))
+    return int(device.shell('date +%s'))
 
 
 def execute(args, *, run_id=None, lock_held=False):
@@ -129,26 +140,32 @@ def execute(args, *, run_id=None, lock_held=False):
     )
 
     with device_run_lock(
-        args.device, run_id, already_held=lock_held
+        args.device, run_id, already_held=lock_held, physical=getattr(args, "physical", False)
     ):
         return _execute(args, run_id)
 
 
 def _execute(args, run_id):
     cfg = load_config(args.config)
-    device = Device(args.device, args.adb)
+    device = getattr(args, "selected_device", None) or Device(args.device, args.adb)
+    experiment_type = getattr(args, "experiment_type", cfg.get("experiment_type", "messaging"))
+    trigger_type = getattr(args, "trigger_type", cfg.get("trigger_type", "manual"))
     evidence_plan = build_evidence_plan(
         delivery_mode=cfg['delivery_mode'],
-        fields=cfg['marker_fields']
+        fields=cfg['marker_fields'] if experiment_type == "messaging" else {}
     )
     marker = evidence_plan['marker']
     out = ROOT / 'runs' / run_id
     out.mkdir(parents=True, exist_ok=False)
     meta = {'run_id': run_id, 'package': cfg['package'], 'scenario': cfg['scenario'], 'marker': marker,
+            'experiment_type': experiment_type,
+            'trigger_type': trigger_type,
             'started_at': utc(), 'device': device.serial, 'status': 'initializing',
             'mode': 'maestro' if cfg.get('maestro_flow') else 'manual', 'observe_seconds': cfg['observe_seconds'],
-            'limitations': ['Main-process SDK hook only; startup and reconnection gaps possible.', 'Notification posting does not establish FCM origin.', 'Marker absence is not proof of privacy or encryption.']}
+            'limitations': ['Instrumentation targets app processes visible through ADB and may miss isolated or short-lived processes; startup and reconnection gaps are possible.', 'Notification posting does not establish FCM origin.', 'Marker absence is not proof of privacy or encryption.']}
     meta.update(evidence_plan)
+    if limitation := getattr(args, "onboarding_limitation", None):
+        meta["limitations"].append(limitation)
     meta.update({
         'app_state_requested': cfg['app_state'],
         'app_state': 'unknown',
@@ -166,13 +183,18 @@ def _execute(args, run_id):
     observation_completed = False
     try:
         save_meta()
-        print(f'[RUN] {out}\n[MARKER] {marker}', flush=True)
-        for field, spec in meta['planted_values'].items():
-            print(
-                f"[PLANTED] {field}: {spec['value']} "
-                f"({spec['category']})",
-                flush=True
+        private_inputs = getattr(args, "private_inputs", None)
+        exploratory = (getattr(args, "exploratory", False)
+                       or experiment_type == "exploratory")
+        custom_values = bool(private_inputs and private_inputs["sensitive_fields"])
+        print(f'[RUN] {out}', flush=True)
+        if private_inputs is not None:
+            (out / "experiment_inputs.json").write_text(
+                json.dumps(private_inputs, indent=2), encoding="utf-8"
             )
+        if not custom_values and not exploratory and marker:
+            for field, spec in meta['planted_values'].items():
+                print(f"[PLANTED] {field}: {spec['value']} ({spec['category']})", flush=True)
 
         meta['environment'] = device.preflight(cfg['package'], args.server, args.start_server)
         meta['environment'].update(
@@ -193,6 +215,20 @@ def _execute(args, run_id):
             flush=True
         )
 
+        static_path = getattr(args, "static", None)
+        static = {}
+        if static_path and Path(static_path).is_file():
+            try:
+                static = json.loads(
+                    Path(static_path).read_text(encoding="utf-8-sig")
+                )
+                if not isinstance(static, dict):
+                    static = {}
+            except (OSError, ValueError, TypeError):
+                # Static findings improve callback targeting but are not
+                # required to retain the baseline generic instrumentation.
+                static = {}
+        meta.update(matching_apk_metadata(meta, static))
         meta['device_clock_offset_seconds'] = round(device_epoch(device) - time.time(), 3)
         save_meta()
         listener = Listener(device, run_id, cfg['package'])
@@ -201,7 +237,9 @@ def _execute(args, run_id):
         if device.pid(cfg['package']) is None:
             device.launch(cfg['package'])
         fcm_events = Events(out / 'fcm.jsonl', run_id, cfg['package'])
-        collector = Collector(device, cfg['package'], marker, fcm_events)
+        static_handlers = static.get("handler_classes", [])
+        collector = Collector(device, cfg['package'], marker, fcm_events,
+                              handler_classes=static_handlers)
         collector.start()
         if not collector.ready.wait(35):
             raise AuditError('FCM hook did not become ready within 35 seconds; no scenario was executed.')
@@ -221,16 +259,37 @@ def _execute(args, run_id):
             flush=True
         )
 
-        if not collector.ready.is_set():
+        listener_rows = listener.read()
+        if not collector.ready.is_set() or not collector.hook_pids:
             raise AuditError(
-                'Collector lost readiness during state preparation'
+                'All attached Firebase instrumentation processes lost readiness during state preparation'
             )
-
-        observation_start = device_epoch(device)
+        start = device_epoch(device)
+        if not listener_active_at(listener_rows, start):
+            raise AuditError("Notification listener lost readiness before observation")
+        if not collector.ready.is_set():
+            raise AuditError("FCM hook detached before observation")
+        observation_start = start
         meta['observation_started_at'] = utc()
         meta['status'] = 'observing'
         save_meta()
-        fcm_events.emit('scenario_started', scenario=cfg['scenario'], marker=marker)
+        fcm_events.emit('scenario_started', scenario=cfg['scenario'], marker=marker,
+                        experiment_type=experiment_type, trigger_type=trigger_type)
+        if experiment_type == "custom_inputs" and private_inputs:
+            print("[INPUT] Enter or confirm the listed fictional test values in the app now.", flush=True)
+            if sys.stdin.isatty():
+                for name, spec in private_inputs["sensitive_fields"].items():
+                    choice = input(f"[INPUT] {name}: entered now [y], in an earlier interaction [p], or not entered [n]? ").strip().lower()
+                    if choice in {"y", "p"}:
+                        spec["entry_status"] = "confirmed_entered"
+                        spec["entry_provenance"] = "researcher_reported_current" if choice == "y" else "researcher_reported_prior"
+                    else:
+                        spec["entry_status"] = "planned"
+                        spec["entry_provenance"] = "not_confirmed"
+                    fcm_events.emit("experimental_input_entry", field_name=name,
+                                    entry_provenance=spec["entry_provenance"])
+                (out / "experiment_inputs.json").write_text(
+                    json.dumps(private_inputs, indent=2), encoding="utf-8")
         if cfg.get('maestro_flow'):
             cli = args.maestro or shutil.which('maestro')
             if not cli:
@@ -243,14 +302,29 @@ def _execute(args, run_id):
                 raise AuditError(f'Maestro failed with code {result.returncode}. See local maestro.log.')
             fcm_events.emit('scenario_completed', mode='maestro')
         else:
-            print(f'[MANUAL] Trigger the scenario now using marker {marker}.', flush=True)
+            fcm_events.emit("trigger_initiated", trigger_type=trigger_type)
+            if trigger_type == "passive":
+                print("[OBSERVATION] Passive collection is active; wait for a naturally occurring app notification.", flush=True)
+            elif trigger_type == "scheduled":
+                print("[OBSERVATION] Schedule or wait for the authorized reminder in the app.", flush=True)
+            elif custom_values or exploratory:
+                print("[MANUAL] Trigger the authorized app action now. A confirmation records your report, not proof of delivery.", flush=True)
+            else:
+                print(f'[MANUAL] Trigger the scenario now using marker {marker}.', flush=True)
             print('[MANUAL] Use only controlled test accounts. Leave receiver in desired app state.', flush=True)
+            if sys.stdin.isatty():
+                input("[TRIGGER] Press Enter after you perform the action, or Ctrl+C to stop: ")
+                fcm_events.emit("trigger_researcher_confirmed", experiment_type=experiment_type)
+            else:
+                fcm_events.emit("trigger_not_confirmed", reason="non_interactive_run")
         print(f'[RUN] Observing for {cfg["observe_seconds"]} seconds.', flush=True)
         deadline = time.monotonic() + cfg['observe_seconds']
         next_sample = time.monotonic()
 
         while time.monotonic() < deadline:
             if time.monotonic() >= next_sample:
+                device.check_observation_connection()
+                listener.export(out / "notifications.jsonl")
                 state_samples.append(
                     sample_app_state(device, cfg['package'])
                 )
@@ -272,8 +346,14 @@ def _execute(args, run_id):
         print(f'[FAIL] {e}', flush=True)
     finally:
         if observation_start is not None:
-            try: observation_end = device_epoch(device)
-            except Exception as e: errors.append(f'End clock: {e}')
+            meta["observation_finished_at"] = utc()
+            try:
+                observation_end = device_epoch(device)
+                meta["device_notification_window"] = device_notification_window(
+                    observation_start, observation_end
+                )
+            except (AuditError, ValueError) as e:
+                errors.append(f'End clock: {e}')
         if collector is not None and not collector.close():
             errors.append('Collector worker did not stop cleanly.')
         if fcm_events is not None:
@@ -310,6 +390,12 @@ def _execute(args, run_id):
 
         meta['finished_at'] = utc()
         save_meta()
+        if 'fcm_payloads' in meta:
+            print(
+                f"[COUNTS] Primary FCM payloads: {meta['fcm_payloads']} | "
+                f"Notification posts: {meta['notifications_posted']}",
+                flush=True,
+            )
         print(f'[RESULT] {meta["status"]}\n[RESULT] {out / "run.json"}', flush=True)
     return 130 if interrupted else (1 if meta['status'] in ('failed','partial_coverage') else 0)
 
@@ -317,6 +403,7 @@ def _execute(args, run_id):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--config', required=True)
+    p.add_argument('--static', type=Path, help='Optional static.json for the audited APK')
     p.add_argument('--device', required=True)
     p.add_argument('--adb')
     p.add_argument('--server')

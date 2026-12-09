@@ -1,0 +1,37 @@
+{
+  "fixture_origin": "generated_test_data",
+  "schema_version": 3,
+  "run_id": "fixture_malformed_evidence",
+  "package": "com.example.chat",
+  "delivery_mode": "live",
+  "scenario": "generated_private_message",
+  "app_state": "background",
+  "app_state_verified": true,
+  "marker": "The purple penguin stole my pancakes. [AUDIT-BODY-0123456789ABCDEF]",
+  "planted_value": "The purple penguin stole my pancakes. [AUDIT-BODY-0123456789ABCDEF]",
+  "planted_values": {
+    "message_body": {
+      "value": "The purple penguin stole my pancakes. [AUDIT-BODY-0123456789ABCDEF]",
+      "category": "content",
+      "placement_status": "planned"
+    }
+  },
+  "trigger": {
+    "status": "pending",
+    "confirmed_at": null,
+    "method": null,
+    "message_id": null
+  },
+  "status": "fcm_observed",
+  "errors": [],
+  "coverage_gap": false,
+  "both_collectors_ready": true,
+  "device_clock_offset_seconds": 3.5,
+  "observation_started_at": "2026-01-01T12:00:00+00:00",
+  "finished_at": "2026-01-01T12:01:05+00:00",
+  "environment": {
+    "app_version": "1.0.0-fixture",
+    "base_apk_sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+    "apk_set_sha256": "0000000000000000000000000000000000000000000000000000000000000002"
+  }
+}

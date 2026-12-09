@@ -2,8 +2,10 @@
 
 import base64
 
+from .provenance import refs_for, count_summary
 from .correlation import (
     correlate_controlled,
+    scope_notifications,
     same_run,
     timestamp,
 )
@@ -13,7 +15,7 @@ ALERT_FIELDS = (
 )
 
 
-def marker_hits(values, marker):
+def marker_hits(values, marker, with_path=False):
     """Find literal and recognizable encoded marker values."""
     hits = []
 
@@ -25,25 +27,29 @@ def marker_hits(values, marker):
         ).decode()
     }
 
-    def visit(value, path):
+    # "field" keeps the historical dotted form for existing outputs;
+    # "field_path" is unambiguous (keys such as google.message_id
+    # contain literal dots).
+    def visit(value, path, parts):
         if isinstance(value, dict):
             for key, item in value.items():
-                visit(item, f"{path}.{key}" if path else key)
+                visit(item, f"{path}.{key}" if path else key,
+                      parts + [key])
 
         elif isinstance(value, list):
             for i, item in enumerate(value):
-                visit(item, f"{path}[{i}]")
+                visit(item, f"{path}[{i}]", parts + [i])
 
         elif isinstance(value, str):
             for form, candidate in forms.items():
                 if candidate and candidate in value:
-                    hits.append({
-                        "field": path,
-                        "form": form
-                    })
+                    hit = {"field": path, "form": form}
+                    if with_path:
+                        hit["field_path"] = parts
+                    hits.append(hit)
                     break
 
-    visit(values, "")
+    visit(values, "", [])
     return hits
 
 
@@ -120,6 +126,19 @@ def evaluate_controlled(run, receipt, fcm, notifications):
     if bad_events & (fcm_events | notification_events):
         problems.append("Instrumentation failure or gap recorded")
 
+    # Used only if the observation window cannot be established below:
+    # notifications are kept but reported as not time-checked.
+    window_notifications = [
+        e for e in notifications
+        if e.get("event") == "notification_posted"
+    ]
+    window_report = {"method": "not_checked", "tolerance_seconds": None}
+    window_limits = [
+        "Notification timing could not be checked because the "
+        "observation window was not established."
+    ]
+    outside = []
+
     try:
         start = timestamp(run.get("observation_started_at"))
         finished = timestamp(run.get("finished_at"))
@@ -142,6 +161,20 @@ def evaluate_controlled(run, receipt, fcm, notifications):
 
             if not start <= end <= finished:
                 raise ValueError("Invalid observation end")
+
+        (window_notifications, outside, window_report,
+         window_problems, window_limits) = scope_notifications(
+            run, notifications, start, end
+        )
+        problems.extend(window_problems)
+
+        if any(
+            marker_hits({f: e.get(f) for f in ALERT_FIELDS}, spec["value"])
+            for e in outside
+            for spec in fields.values()
+            if isinstance(spec, dict) and spec.get("value")
+        ):
+            problems.append("Marker notification outside observation window")
 
         if not isinstance(receipt, dict):
             raise ValueError("Acceptance receipt missing")
@@ -180,11 +213,16 @@ def evaluate_controlled(run, receipt, fcm, notifications):
             if start <= observed <= end:
                 eligible.append(event)
 
+                payload = event.get("payload")
+                if isinstance(payload, dict) and payload.get("truncated") is True:
+                    problems.append("Payload capture truncated")
+
         matches, correlation_problems = correlate_controlled(
             run, receipt, eligible
         )
 
         problems.extend(correlation_problems)
+
 
     except (ValueError, KeyError, TypeError, AttributeError) as e:
         problems.append(str(e))
@@ -211,16 +249,36 @@ def evaluate_controlled(run, receipt, fcm, notifications):
                 event["payload"]["extras"], marker
             ))
 
-        for event in notifications:
-            if event.get("event") != "notification_posted":
-                continue
-
+        for event in window_notifications:
             values = {
                 field: event.get(field)
                 for field in ALERT_FIELDS
             }
 
             alert_hits.extend(marker_hits(values, marker))
+
+        window_checked = window_report.get("method") != "not_checked"
+
+        evidence_refs = (
+            refs_for(
+                matches,
+                lambda e: marker_hits(e["payload"]["extras"], marker, True),
+                role="primary_sdk_payload", within_window=True,
+                input_name=name)
+            + refs_for(
+                window_notifications,
+                lambda e: marker_hits(
+                    {f: e.get(f) for f in ALERT_FIELDS}, marker, True),
+                role="supporting_notification",
+                within_window=True if window_checked else None,
+                input_name=name)
+        )
+        excluded_refs = refs_for(
+            outside,
+            lambda e: marker_hits(
+                {f: e.get(f) for f in ALERT_FIELDS}, marker, True),
+            role="supporting_notification", within_window=False,
+            input_name=name)
 
         representation = None
 
@@ -246,7 +304,10 @@ def evaluate_controlled(run, receipt, fcm, notifications):
             "expected_representation": representation,
             "finding": finding,
             "payload_hits": payload_hits,
-            "notification_hits": alert_hits
+            "notification_hits": alert_hits,
+            "evidence_refs": evidence_refs,
+            "excluded_evidence_refs": excluded_refs,
+            "evidence_counts": count_summary(evidence_refs)
         }
 
     confirmed = [
@@ -275,5 +336,6 @@ def evaluate_controlled(run, receipt, fcm, notifications):
             "Findings apply only to the monitored SDK boundary.",
             "Marker absence is not proof of encryption.",
             "Notification marker matches do not independently prove FCM origin."
-        ]
+        ] + window_limits,
+        "notification_window": window_report
     }

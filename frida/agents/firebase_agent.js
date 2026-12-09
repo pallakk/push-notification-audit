@@ -1,195 +1,309 @@
 import Java from 'frida-java-bridge';
 
-Java.perform(function () {
-    const FirebaseService = Java.use(
-        "com.google.firebase.messaging.FirebaseMessagingService"
-    );
+// Replaced by the collector with manifest-declared FCM service classes
+// found by static analysis. The empty default keeps this agent usable alone.
+const STATIC_HANDLER_CLASSES = __STATIC_HANDLER_CLASSES__;
+const HOOKS_DISABLED = new Set(__DISABLED_HOOKS__);
+const INTENT = 'android.content.Intent';
+const FIREBASE_SERVICE = 'com.google.firebase.messaging.FirebaseMessagingService';
+const REMOTE_MESSAGE = 'com.google.firebase.messaging.RemoteMessage';
+const SDK_PREFIX = '[FRIDA FCM SDK] ';
+const STATUS_PREFIX = '[FRIDA HOOK STATUS] ';
+const activeThreads = new Set();
+const emitted = new Map();
+const MAX_CANDIDATES = 100;
+const MAX_KEYS = 128;
+const MAX_VALUE_LENGTH = 4096;
+let candidateCount = 0;
+let limitReported = false;
 
-    const handleIntent = FirebaseService.handleIntent.overload(
-        "android.content.Intent"
-    );
+function status(record) {
+    console.log(STATUS_PREFIX + JSON.stringify(record));
+}
 
-    // Suppress secondary observations caused by our own
-    // instrumentation, rather than by application code.
-    const activeThreads = new Set();
-
-    // Bound secondary logging within each script session.
-    const seen = new Set();
-    const MAX_CANDIDATES = 100;
-    const MAX_KEYS = 128;
-    const MAX_VALUE_LENGTH = 4096;
-
-    let limitReported = false;
-    let errorReported = false;
-
-    handleIntent.implementation = function (intent) {
-        const tid = Process.getCurrentThreadId();
-        const alreadyActive = activeThreads.has(tid);
-
-        activeThreads.add(tid);
-
-        try {
-            const action = intent.getAction();
-            const extras = intent.getExtras();
-            const payload = {};
-
-            if (extras !== null) {
-                const keys = extras.keySet().toArray();
-
-                for (let i = 0; i < keys.length; i++) {
-                    const key = String(keys[i]);
-                    const value = extras.get(key);
-
-                    payload[key] =
-                        value === null ? null : String(value);
-                }
-            }
-
-            console.log(
-                "[FRIDA FCM SDK] " +
-                JSON.stringify({
-                    action: action === null
-                        ? null
-                        : String(action),
-                    extras: payload
-                })
-            );
-
-        } catch (error) {
-            console.log("[FRIDA SDK ERROR] " + error);
-
-        } finally {
-            if (!alreadyActive) {
-                activeThreads.delete(tid);
-            }
-        }
-
-        return handleIntent.call(this, intent);
-    };
-
-    // Secondary instrumentation is deliberately optional.
+function classFactories() {
+    const factories = [Java.classFactory];
     try {
-        const BaseBundle = Java.use("android.os.BaseBundle");
-        const keySet = BaseBundle.keySet.overload();
+        Java.enumerateClassLoadersSync().forEach(loader => {
+            try { factories.push(Java.ClassFactory.get(loader)); } catch (_) {}
+        });
+    } catch (_) {}
+    return factories;
+}
 
+function useClass(className, factories) {
+    for (let i = 0; i < factories.length; i++) {
+        try { return factories[i].use(className); } catch (_) {}
+    }
+    return null;
+}
+
+function objectMap(value) {
+    const out = Object.create(null);
+    if (value === null) return out;
+    const entries = value.entrySet().iterator();
+    while (entries.hasNext()) {
+        const entry = entries.next();
+        out[String(entry.getKey())] = String(entry.getValue());
+    }
+    return out;
+}
+
+function bundleMap(bundle) {
+    const result = Object.create(null);
+    if (bundle === null) return result;
+    const names = bundle.keySet().toArray();
+    for (let i = 0; i < names.length && i < MAX_KEYS; i++) {
+        const key = String(names[i]);
+        const value = bundle.get(key);
+        result[key] = value === null ? null : String(value).slice(0, MAX_VALUE_LENGTH);
+    }
+    return result;
+}
+
+function intentPayload(intent) {
+    const extras = intent.getExtras();
+    const payload = { action: intent.getAction() === null ? null : String(intent.getAction()), extras: {} };
+    if (extras !== null) {
+        const keys = extras.keySet().toArray();
+        for (let i = 0; i < keys.length && i < MAX_KEYS; i++) {
+            const key = String(keys[i]);
+            const value = extras.get(key);
+            payload.extras[key] = value === null ? null : String(value).slice(0, MAX_VALUE_LENGTH);
+        }
+        payload.truncated = keys.length > MAX_KEYS;
+    }
+    return payload;
+}
+
+function callbackPayload(message) {
+    let extras;
+    try {
+        extras = objectMap(message.getData());
+    } catch (_) {
+        // Minified Firebase distributions may obfuscate RemoteMessage's
+        // data accessor. Read only its Bundle field, never arbitrary fields.
+        extras = Object.create(null);
+        const fields = message.getClass().getDeclaredFields();
+        for (let i = 0; i < fields.length; i++) {
+            const field = fields[i];
+            if (String(field.getType().getName()) !== 'android.os.Bundle') continue;
+            field.setAccessible(true);
+            extras = bundleMap(field.get(message));
+            break;
+        }
+    }
+    const payload = { action: null, extras };
+    try { payload.message_id = String(message.getMessageId()); } catch (_) {}
+    if (!payload.message_id && extras['google.message_id']) {
+        payload.message_id = String(extras['google.message_id']);
+    }
+    try { payload.from = String(message.getFrom()); } catch (_) {}
+    return payload;
+}
+
+function capture(payload, boundary, source) {
+    const now = Date.now();
+    const messageId = payload.message_id ||
+        (payload.extras && payload.extras['google.message_id']);
+    const identity = messageId ? 'message:' + messageId : JSON.stringify(payload.extras || payload);
+    const signature = identity + ':' + Math.floor(now / 500);
+    const prior = emitted.get(signature);
+    if (prior) {
+        if (prior.rank < boundary.rank) {
+            prior.payload = payload;
+            prior.boundary = boundary.name;
+            prior.source = source;
+            prior.rank = boundary.rank;
+        }
+        return;
+    }
+    const captureRecord = { payload, boundary: boundary.name, source, rank: boundary.rank };
+    emitted.set(signature, captureRecord);
+    setTimeout(function () {
+        const current = emitted.get(signature);
+        if (current !== captureRecord) return;
+        emitted.delete(signature);
+        console.log(SDK_PREFIX + JSON.stringify({
+            action: current.payload.action,
+            extras: current.payload.extras,
+            truncated: current.payload.truncated === true,
+            instrumentation_source: current.source,
+            instrumentation_boundary: current.boundary,
+            message_id: current.payload.message_id || null,
+            from: current.payload.from || null
+        }));
+    }, 75);
+}
+
+function installHook(className, methodName, argumentType, boundary, factories, extractor) {
+    const record = { class_name: className, method_name: methodName, argument_type: argumentType, boundary };
+    const hookKey = [className, methodName, argumentType].join('|');
+    if (HOOKS_DISABLED.has(hookKey)) {
+        status({ ...record, status: 'unavailable', reason: 'cached_deterministic_incompatibility' });
+        return false;
+    }
+    status({ ...record, status: 'attempted' });
+    const target = useClass(className, factories);
+    if (target === null || !target[methodName]) {
+        status({ ...record, status: 'unavailable', reason: target === null ? 'class_unavailable' : 'method_unavailable' });
+        return false;
+    }
+    let matches;
+    try {
+        matches = target[methodName].overloads.filter(overload =>
+            overload.argumentTypes.length === 1 &&
+            overload.argumentTypes[0].className === argumentType);
+    } catch (error) {
+        status({ ...record, status: 'unavailable', reason: 'overload_discovery_failed', detail: String(error) });
+        return false;
+    }
+    if (!matches.length) {
+        status({ ...record, status: 'unavailable', reason: 'signature_unavailable' });
+        return false;
+    }
+    matches.forEach(overload => {
+        overload.implementation = function (argument) {
+            const tid = Process.getCurrentThreadId();
+            const nested = activeThreads.has(tid);
+            if (!nested) activeThreads.add(tid);
+            try {
+                capture(extractor(argument), { name: boundary, rank: boundary === 'firebase_sdk_handle_intent' ? 3 : 2 },
+                    boundary === 'firebase_sdk_handle_intent' ? boundary : 'firebase_sdk_on_message_received');
+            } catch (error) {
+                console.log('[FRIDA SDK ERROR] ' + boundary + ': ' + error);
+            } finally {
+                if (!nested) activeThreads.delete(tid);
+            }
+            return overload.call(this, argument);
+        };
+    });
+    status({ ...record, status: 'installed', overload_count: matches.length });
+    return true;
+}
+
+function installBundleHook() {
+    const record = { class_name: 'android.os.BaseBundle', method_name: 'keySet', boundary: 'secondary_bundle' };
+    status({ ...record, status: 'attempted' });
+    try {
+        const BaseBundle = Java.use('android.os.BaseBundle');
+        const keySet = BaseBundle.keySet.overload();
+        const seen = new Set();
         keySet.implementation = function () {
             const keys = keySet.call(this);
             const tid = Process.getCurrentThreadId();
-
-            if (activeThreads.has(tid) || keys === null) {
-                return keys;
-            }
-
+            if (activeThreads.has(tid) || keys === null) return keys;
             activeThreads.add(tid);
-
             try {
                 const size = keys.size();
-
-                if (size < 2 || size > MAX_KEYS) {
+                if (size < 2 || size > MAX_KEYS || !keys.contains('google.message_id')) return keys;
+                if (!(keys.contains('from') || keys.contains('google.sent_time') ||
+                    keys.contains('google.ttl') || keys.contains('google.delivered_priority'))) return keys;
+                const messageId = this.get('google.message_id');
+                if (messageId === null || String(messageId).length === 0) return keys;
+                if (candidateCount >= MAX_CANDIDATES) {
+                    if (!limitReported) { console.log('[FRIDA BUNDLE LIMIT]'); limitReported = true; }
                     return keys;
                 }
-
-                // A generic application message_id is not
-                // sufficient evidence of an FCM-like bundle.
-                if (!keys.contains("google.message_id")) {
-                    return keys;
-                }
-
-                const routingEvidence =
-                    keys.contains("from") ||
-                    keys.contains("google.sent_time") ||
-                    keys.contains("google.ttl") ||
-                    keys.contains("google.delivered_priority");
-
-                if (!routingEvidence) {
-                    return keys;
-                }
-
-                const messageId = this.get("google.message_id");
-
-                if (messageId === null ||
-                    String(messageId).length === 0) {
-                    return keys;
-                }
-
-                if (seen.size >= MAX_CANDIDATES) {
-                    if (!limitReported) {
-                        console.log("[FRIDA BUNDLE LIMIT]");
-                        limitReported = true;
-                    }
-
-                    return keys;
-                }
-
-                const names = keys.toArray();
                 const payload = Object.create(null);
-
                 let truncated = false;
-
-                for (let i = 0; i < names.length; i++) {
-                    const name = String(names[i]);
+                keys.toArray().forEach(item => {
+                    const name = String(item);
                     const value = this.get(name);
-
-                    if (value === null) {
-                        payload[name] = null;
-                        continue;
-                    }
-
-                    const text = String(value);
-
-                    if (text.length > MAX_VALUE_LENGTH) {
-                        truncated = true;
-                    }
-
-                    payload[name] = text.slice(
-                        0, MAX_VALUE_LENGTH
-                    );
-                }
-
-                // Deduplicate identical snapshots within this
-                // attachment. Changed values remain observable.
-                const signature = JSON.stringify(
-                    Object.keys(payload)
-                        .sort()
-                        .map(key => [key, payload[key]])
-                );
-
-                if (seen.has(signature)) {
-                    return keys;
-                }
-
+                    const text = value === null ? null : String(value);
+                    if (text !== null && text.length > MAX_VALUE_LENGTH) truncated = true;
+                    payload[name] = text === null ? null : text.slice(0, MAX_VALUE_LENGTH);
+                });
+                const signature = JSON.stringify(Object.keys(payload).sort().map(key => [key, payload[key]]));
+                if (seen.has(signature)) return keys;
                 seen.add(signature);
-
-                console.log(
-                    "[FRIDA FCM BUNDLE] " +
-                    JSON.stringify({
-                        extras: payload,
-                        truncated: truncated,
-                        evidence_type: "candidate_bundle"
-                    })
-                );
-
+                candidateCount++;
+                console.log('[FRIDA FCM BUNDLE] ' + JSON.stringify({ extras: payload, truncated, evidence_type: 'candidate_bundle' }));
             } catch (error) {
-                if (!errorReported) {
-                    console.log(
-                        "[FRIDA BUNDLE ERROR] " + error
-                    );
-
-                    errorReported = true;
-                }
-
+                console.log('[FRIDA BUNDLE ERROR] ' + error);
             } finally {
                 activeThreads.delete(tid);
             }
-
             return keys;
         };
-
-        console.log("[FRIDA BUNDLE READY]");
-
+        status({ ...record, status: 'installed', overload_count: 1 });
+        console.log('[FRIDA BUNDLE READY]');
     } catch (error) {
-        console.log("[FRIDA BUNDLE UNAVAILABLE] " + error);
+        status({ ...record, status: 'unavailable', reason: 'installation_failed', detail: String(error) });
+    }
+}
+
+function sdkCallbackSignatureExists(methodName, argumentType, factories) {
+    const base = useClass(FIREBASE_SERVICE, factories);
+    if (!base || !base[methodName]) return false;
+    try {
+        return base[methodName].overloads.some(overload =>
+            overload.argumentTypes.length === 1 &&
+            overload.argumentTypes[0].className === argumentType);
+    } catch (_) {
+        return false;
+    }
+}
+
+function isRemoteMessageShape(messageType) {
+    if (!messageType) return false;
+    if (messageType.getData) return true;
+    try {
+        const fields = messageType.class.getDeclaredFields();
+        for (let i = 0; i < fields.length; i++) {
+            if (String(fields[i].getType().getName()) === 'android.os.Bundle') return true;
+        }
+    } catch (_) {}
+    return false;
+}
+
+Java.perform(function () {
+    const factories = classFactories();
+    const attempts = [];
+    const baseMissingKey = [FIREBASE_SERVICE, '*', '*'].join('|');
+    const base = HOOKS_DISABLED.has(baseMissingKey) ? null : useClass(FIREBASE_SERVICE, factories);
+    if (base) {
+        attempts.push(installHook(FIREBASE_SERVICE, 'handleIntent', INTENT,
+            'firebase_sdk_handle_intent', factories, intentPayload));
+        attempts.push(installHook(FIREBASE_SERVICE, 'onMessageReceived', REMOTE_MESSAGE,
+            'firebase_sdk_on_message_received', factories, callbackPayload));
+    } else {
+        status({ class_name: FIREBASE_SERVICE, method_name: '*', status: 'unavailable',
+            reason: HOOKS_DISABLED.has(baseMissingKey) ? 'cached_deterministic_incompatibility' : 'class_unavailable' });
     }
 
-    console.log("FCM SDK handleIntent hook installed!");
+    // A manifest service can override the standard callback. Its parameter
+    // may be obfuscated, so accept only a one-argument type exposing the
+    // Firebase RemoteMessage getData() contract. Never guess at Intent methods.
+    STATIC_HANDLER_CLASSES.forEach(className => {
+        const service = useClass(className, factories);
+        if (!service) {
+            status({ class_name: className, method_name: '*', status: 'unavailable', reason: 'class_unavailable' });
+            return;
+        }
+        try {
+            const methods = service.class.getDeclaredMethods();
+            for (let i = 0; i < methods.length; i++) {
+                const method = methods[i];
+                const parameters = method.getParameterTypes();
+                if (parameters.length !== 1) continue;
+                const parameterType = String(parameters[0].getName());
+                const messageType = useClass(parameterType, factories);
+                const methodName = String(method.getName());
+                if (!isRemoteMessageShape(messageType) ||
+                    !sdkCallbackSignatureExists(methodName, parameterType, factories)) continue;
+                attempts.push(installHook(className, methodName, parameterType,
+                    'application_fcm_callback', factories, callbackPayload));
+            }
+        } catch (error) {
+            status({ class_name: className, method_name: '*', status: 'unavailable', reason: 'method_discovery_failed', detail: String(error) });
+        }
+    });
+
+    installBundleHook();
+    const installedPrimary = attempts.some(Boolean);
+    status({ status: 'initialized', primary_hook_available: installedPrimary,
+        secondary_hook_attempted: true,
+        note: installedPrimary ? null : 'Secondary Bundle evidence does not establish the Firebase SDK boundary.' });
+    console.log('[FRIDA INSTRUMENTATION READY]');
 });

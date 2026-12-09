@@ -1,79 +1,174 @@
-# Device pipeline — implementation and validation
+# Device pipeline
 
-This patch adds new modules beside the existing `auditor/collector.py` and preserves the controlled `receiver/` and the Frida agent. It does not modify Pallak's analysis/scenario implementation. Development target: rooted Google APIs x86_64 AVDs, API 30 and 34, Frida 17.24.3. Use team-controlled test accounts only. Stop the earlier PowerShell watcher before running this runner; never run two collectors or smoke tests on the same device concurrently.
+The supported dynamic environment is a dedicated, repository-managed
+Google APIs x86_64 Android emulator on Windows. Use API 34 or API 30.
+Frida client and server versions must match. For installation and common
+audit commands, start with the [README](../README.md).
 
-## Windows setup from repo root
+## Setup and device selection
 
-Use the branch that already includes `auditor/collector.py`, `package.json` and the existing Frida agent (`feat/automated-fcm-collector` at the time this patch was authored). Review local work before extracting. The patch adds new files and replaces the previously supplied **local** `notification-listener/` prototype. Do not overwrite uncommitted listener changes without checking them.
-
-```powershell
-$python = 'C:\Users\Dell\fcm-privacy-auditor\.venv\Scripts\python.exe'
-$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
-& $python -m pip install -r requirements-device.txt
-& $python -m unittest discover -s tests -p test_device_pipeline.py -v
-npm ci
-npm run build:frida
-& $adb devices -l
-& $python -m auditor.device --device emulator-5554 --adb $adb --package org.iggymedia.periodtracker --start-server --server .\tools\frida\frida-server
-```
-
-Preflight verifies the actual selected device, boot, API/ABI, Google Play services, installed app/version, compiled agent, root, server executable/version/process, and Frida connection. It can start the already-verified server; it never silently downloads one. Frida attachment is separately verified in the runner. If the serial has changed, use the actual device serial. Only boot the intended test AVD.
-
-## Listener (one-time build and permission grant)
+Run `setup.ps1 -HostOnly -InstallPrerequisites` to prepare the Windows host
+without creating or starting an emulator. An APK audit saves static evidence
+before selecting or provisioning a managed emulator. Full `setup.ps1`
+remains available to prepare a default device explicitly. It
+prepares the host dependencies and SDK, creates or reuses a managed AVD,
+verifies boot and root access, provisions Frida, and installs and tests
+the independent notification listener. The default AVD is
+`PushPrivacy-Audit`. To use a different API for an additional AVD, give
+it a distinct name and select its name and port for later audits.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\notification-listener\SETUP-WINDOWS.ps1
+powershell -ExecutionPolicy Bypass -File .\setup.ps1 -InstallPrerequisites
+.\.venv\Scripts\python.exe -m auditor.environment
+.\.venv\Scripts\python.exe -m auditor.device_readiness --device emulator-5556 --name PushPrivacy-Audit
 ```
 
-Open `notification-listener/` as a separate project in Android Studio. Use SDK 35 and JDK 17 (or the bundled compatible JDK), sync and Run the debug `app` on the same AVD. Open the listener app, tap its button and enable Notification Access for Notification Audit Listener. Android may grant access to all notifications, but the app intentionally records only the selected package while a run is active, and never uploads data. No account credentials needed. Disable notification access when done with the research.
+Use the serial returned by discovery in the readiness command. Device
+selection and repair check the running AVD name and its data directory
+against the repository-managed environment. Discovery can list other
+devices. Those entries do not authorize changes.
+
+The readiness check verifies boot, API, ABI, Google Play services, root,
+Frida version and connectivity, and listener installation and access.
+`audit.ps1` can reuse an identified running AVD, start a stopped managed
+AVD, and repair a missing or stopped Frida server or missing listener
+permission. Use `-NoAutoSetup` to require an already prepared environment.
+Initial provisioning and startup repairs coordinate with other audit
+processes through a per-device lock. A temporary Frida outage during an
+experiment is a measurement limitation. Targeted repair is a preparation
+step.
+
+The listener is installed as a debug build to support ADB `run-as`
+access to its private evidence files. Android may grant the service
+access to all notifications. The listener records callbacks only for
+the package selected by an active experiment. The independent shell
+notification test runs during listener provisioning and validates the
+listener path without FCM delivery. It saves generated evidence under
+`runs/smoke_*/`.
+
+Build only the listener for a research phone from a Windows checkout with
+JDK 17, Android SDK platform 35, and SDK build-tools 34.0.0 installed.
 
 ```powershell
-& $python -m auditor.listener --device emulator-5554 --adb $adb
+.\receiver\gradlew.bat --project-dir .\notification-listener --no-daemon :app:assembleDebug
 ```
 
-Expected: `[PASS] Independent notification listener captured synthetic shell notification.` This validates notification capture, **not** FCM. Logs are in `runs/smoke_*/notifications.jsonl` and in the listener's private files directory. A debug build is required for `run-as`. If Android Studio build fails, keep the exact Gradle error and fix it before proceeding.
+The output is `notification-listener/app/build/outputs/apk/debug/app-debug.apk`.
+This invokes the tracked Gradle wrapper against the listener project.
 
-## Run a real experiment
+## Recovery and physical phones
 
-```powershell
-& $python -m auditor.run --device emulator-5554 --adb $adb --config scenarios/device-flo-smoke.json --start-server --server .\tools\frida\frida-server
-```
+The launcher uses a detached Windows process, distinct startup logs, and
+a bounded boot check that requires two successive responses from the
+display service and observations of the System UI process. These checks cannot prove the host window
+is visible. Use `-Gpu swiftshader` on a new launch if host graphics fail.
+Unexpected ADB loss during an observation preserves the latest local
+notification snapshot and any SDK records already captured.
 
-The runner starts the listener, starts Flo if necessary, attaches the existing SDK agent, waits for hook-ready, prints a unique synthetic marker, and opens a bounded manual observation window. `inconclusive_no_events` is a valid smoke-run result, not a privacy finding. The controlled receiver scenario (`scenarios/device-controlled-manual.json`) requires the team's receiver APK and Firebase sender configured privately. Trigger a push using the printed marker with the existing sender from another terminal; use only the team's Firebase project. Do not send synthetic FCM via a third-party app's infrastructure.
+Physical audits use independent readiness and provisioning. Select an
+already-rooted ARM64 USB phone explicitly and approve ADB authorization.
+See the [physical phone workflow](../README.md#rooted-physical-research-phones).
+The implementation checks the device serial against Android properties,
+checks existing ADB shell or su root, and pins the ARM64 Frida checksum.
+Device-specific USB and su behavior still needs empirical validation.
 
-## Interface for Pallak
+## Experiment lifecycle
 
-Scenario JSON (YAML accepted if PyYAML installed):
+1. The unified audit inspects the supplied APK or retrieves the installed
+   base APK for static analysis. It verifies the installed APK identity
+   and refuses to replace a different build automatically.
+2. The researcher completes login and notification setup using a test
+   account, then confirms readiness. The observation timer remains stopped
+   during onboarding. Android permission checks do not verify FCM
+   registration.
+3. Live collection starts the notification listener, attaches the Firebase
+   SDK hook, establishes the requested app state when applicable, and
+   rechecks the process and listener at the observation boundary.
+4. The runner asks the researcher to trigger the scenario only after
+   collection is ready. Foreground and background are sampled app states.
+   Synthetic mode instead invokes the controlled receiver locally.
+5. The runner finalizes evidence and records failures, interruptions, or
+   coverage gaps. The unified CLI checks APK identity again and renders
+   reports when the evidence can be analyzed.
+
+A manual live scenario can be stored in JSON or YAML. This example can be saved as `scenarios/custom-discord.json`.
 
 ```json
-{"package":"com.discord","scenario":"discord_private_message","maestro_flow":null,"observe_seconds":90,"flow_timeout_seconds":120}
+{
+  "package": "com.discord",
+  "scenario": "discord_private_message",
+  "delivery_mode": "live",
+  "app_state": "background",
+  "observe_seconds": 90,
+  "marker_fields": {"message_body": "content"}
+}
 ```
 
-`maestro_flow` can be a repository-relative path to a checked-in YAML flow. The runner invokes `maestro --device SERIAL test -e APP_ID=PACKAGE -e AUDIT_MARKER=MARKER FLOW`. Pallak owns the flows and report module; this package includes manual-only smoke configs. Verify Maestro's executable path and host/device compatibility before claiming automation works. If sender actions require a second device, document the manual trigger, do not misrepresent as fully automated. Use the supplied marker variable in flow, never a real message.
+Run it with `.\audit.ps1 -Package com.discord -Mode live -Config .\scenarios\custom-discord.json`
+on an authorized device with the app installed. A researcher-supplied
+`maestro_flow` can point to a repository-local flow. The runner passes the
+serial, app ID, and test marker to Maestro. The bundled scenarios support
+manual testing. Controlled live FCM scenarios also require separately
+authorized Firebase sender configuration and receiver access.
 
-Per-run output under `runs/<run_id>/`:
+## What the evidence records
 
-- `run.json`: run metadata, environment, scenario, marker, UTC boundaries, status, counts, errors and limitations. Measurement status only, not a privacy verdict.
-- `fcm.jsonl`: host UTC timestamps, run_id, package, event, pid where relevant. `fcm_payload` contains the SDK intent payload and `marker_found`; other SDK intents recorded as `fcm_sdk_intent`. `hook_ready`, `coverage_gap`, `coverage_restored`, `attach_error`, `script_error`, `hook_error`, `parse_error`, `scenario_started`, `scenario_completed`, `observation_finished` establish lifecycle. Not all Firebase delivery paths enter this method.
-- `notifications.jsonl`: device UTC timestamps, run_id, package, event, title/text/bigText/subText/textLines, channelId, notificationKey and postTimeMs for posted events. `listener_ready`, `listener_heartbeat`, `listener_disconnected` establish coverage. Callbacks can represent updates, not distinct alerts.
-- `maestro.log` if applicable. All files private; never commit raw logs. Host/device clock offset is estimated in run.json (device seconds minus host seconds). Correlation must allow clock skew and avoid assuming temporal proximity proves origin.
+| File under `runs/<run_id>/` | Source and scope |
+| --- | --- |
+| `run.json` | Run ID, package and APK identity when available, experiment configuration, timing, app-state samples, collection status, errors, and limitations. |
+| `fcm.jsonl` | Host UTC records of supported Firebase receive intents, secondary Bundle candidates, and hook and process lifecycle. |
+| `notifications.jsonl` | Device UTC Android notification callbacks and listener lifecycle, including `notificationKey`, `postTimeMs`, readiness, heartbeats, and disconnects. |
+| `trigger.json` | Controlled live sender acceptance receipt when generated by the controlled sender. |
+| `injection.json`, `synthetic_events.jsonl` | Local synthetic receiver invocation and collector lifecycle. |
+| `maestro.log` | Private automation log when a configured flow is used. |
 
-Statuses: `fcm_observed`, `notification_only_origin_unknown`, `inconclusive_no_events`, `partial_coverage`, `failed`, `interrupted`. A marker absent from captured SDK fields is not proof of encryption or no exposure; SDK processing is not equivalent to a network-wire capture. FCM observed requires an inbound receive intent action, not just any SDK intent. `fcm_observed` can be unrelated to the scenario unless correlated. Listener only observes posted events from selected package, not exact lock-screen display. Keep preflight/attachment blind spots and foreground/background state in methodology. Collector reconnects when main process restarts while Frida server is available; it does not guarantee coverage before reattachment, and does not restart a dead server mid-run. No auto relaunch of a killed app during observation, to avoid altering test conditions. Explicitly test reconnect on your emulator. Manual smoke tests are not the final Maestro integration.
+The live runner records host UTC start and finish when observation
+begins. When Android clock samples are available and ordered, the
+`device_notification_window` records the first sampled Unix second and
+the second after the last sample. This gives an inclusive start and
+exclusive end at one-second resolution. The analysis uses these bounds
+with its documented tolerance. For historical evidence it can fall back
+to a recorded device-minus-host offset. Without either timing source,
+callbacks remain unchecked references. See [Analysis and reporting](ANALYSIS_V2.md)
+for correlation rules.
 
-## Acceptance tests before calling this complete
+The live collector follows the main process and can reattach after a
+restart. Reattachment may leave an observation gap. Listener callbacks
+can identify posts and updates from the selected package, while supported
+primary SDK records establish evidence at the monitored FCM boundary.
+A secondary Bundle candidate alone cannot establish FCM origin. Missing
+events or failed attachment can leave the result inconclusive.
 
-- [ ] Preflight on API 30 and API 34; wrong device or missing server/app fails safely.
-- [ ] Listener shell smoke test and controlled FCM notification smoke test.
-- [ ] Controlled plaintext marker appears in FCM SDK evidence and correlates with displayed notification where expected.
-- [ ] Controlled minimal and encrypted tests; document which delivery modes are covered.
-- [ ] App process dies/restarts during a test; `coverage_gap` and `coverage_restored` events are present. For a test app only, stop/relaunch it during an observation window; note that force-stop changes push delivery behavior.
-- [ ] Deliberate Frida/server failure produces failed/partial coverage, not a privacy verdict.
-- [ ] A no-event run remains inconclusive.
-- [ ] (Optional, future work) Maestro scenario completes and emits a report via Pallak's analysis code. Without Maestro, live runs use manual mode.
-- [ ] Teammate reproduces using clean checkout and the top-level README.md (static mode on Mac; live/synthetic from a fresh folder on Windows).
+## Reports and recovery
 
-Unit tests are runnable with Python standard library and do not require an Android SDK or Frida session. They cover config validation, JSONL, summaries, interruption and heartbeat-gap classification. Live device attachment, APK compilation, listener grant, Maestro and actual delivery remain to be validated on the target machine.
+Static and dynamic reports are stored separately in `results/unified/<run_id>/`.
+`static_report.html` is written immediately after successful APK analysis,
+before device provisioning, app installation, or onboarding. Live and
+synthetic workflows later write `dynamic_report.html`, `findings.json`,
+`evidence_check.json`, and `manifest.json`. A failure keeps the
+static report and creates a dynamic attempt report with stage, outcome, and
+next action. The dynamic report does not repeat static candidate inventories.
+Local dynamic audits place the default private payload explorer and private
+manifest beside the original evidence under `runs/<run_id>/`. The dynamic
+report links to local files and to specific explorer records when available.
+Use `python -m auditor.report` to rebuild the standalone reports, adding
+`--private` for local inspection.
 
-## Privacy and cleanup
+The runner disables capture during normal cleanup. If the host exits
+unexpectedly, the on-device listener configuration expires after its
+configured interval. To stop collection immediately, disable notification
+access on the verified research emulator. Keep original evidence for
+recovery according to the study's retention policy. Remove a stale
+device lock only after confirming that no audit or setup is running.
 
-Repo is public. Inspect `git status` and `git diff --cached` before commit. Do not add `runs/`, `tools/frida/`, APKs, tokens, credentials, `local.properties`, `google-services.json`, or real health data. Stage the specific new source directories/files, not `git add .`. The runner disables the listener capture at normal exit; if the host dies the listener's on-device config expires after 45 minutes. To stop immediately, disable Notification Access on the emulator. Original on-device logs remain in private app storage for recovery; delete test artifacts after the agreed retention period. A stale local device lock must only be removed when no active experiment is running. Never collect unrelated users' messages.
+## Validation status
+
+The development worktree's adaptive Firebase entry-point discovery and
+separate static/dynamic outputs pass mocked regression tests; Telegram's
+obfuscated manifest service and callback signature were inspected from its
+APK, but no Telegram live run has been performed. The API 34 research emulator passed the independent listener
+smoke check and targeted restoration of a stopped Frida server. Historical
+controlled and Discord results are documented in [PROGRESS.md](../PROGRESS.md).
+Fresh-machine Windows reproduction and authorized live and synthetic
+end-to-end checks of the integrated version remain pending, including
+repeat and interrupted-run behavior.

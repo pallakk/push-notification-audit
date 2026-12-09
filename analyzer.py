@@ -17,6 +17,7 @@ from pathlib import Path
 from androguard.core.apk import APK
 from androguard.core.dex import DEX
 from loguru import logger
+from auditor.app_identity import app_label
 
 logger.remove()  # androguard is very chatty
 
@@ -75,18 +76,30 @@ def regs(arg_text: str) -> list[str]:
     return [r.strip() for r in arg_text.split(",") if r.strip().startswith(("v", "p"))]
 
 
-def scan_method(method) -> dict:
+def dex_excerpt(method, *instructions):
+    """Record selected instructions with byte offsets relative to the method."""
+    return {
+        "class": method.get_class_name(),
+        "method": method.get_name(),
+        "descriptor": method.get_descriptor(),
+        "instructions": list(instructions),
+    }
+
+
+def scan_method(method, *, capture_evidence=True) -> dict:
     """Keys read via getters, plus decrypt / network calls and the classes it calls."""
-    out = {"keys": set(), "decrypt": set(), "network": set(), "calls": set()}
+    out = {"keys": set(), "decrypt": set(), "network": set(), "calls": set(),
+           "dex_evidence": {}}
     code = method.get_code()
     if not code:
         return out
-    const = {}  # register -> string constant currently in it
-    for ins in code.get_bc().get_instructions():
+    const = {}  # register -> string constant and its original instruction
+    for offset, ins in method.get_instructions_idx():
         op, text = ins.get_name(), ins.get_output()
         if op.startswith("const-string"):
             reg, value = text.split(",", 1)
-            const[reg.strip()] = value.strip().strip('"')
+            const[reg.strip()] = (value.strip().strip('"'),
+                                  {"offset": offset, "opcode": op, "operands": text})
         elif op.startswith("move-object") and "," in text:
             dst, src = [t.strip() for t in text.split(",")[:2]]
             if src in const:
@@ -98,7 +111,12 @@ def scan_method(method) -> dict:
             if KEY_GETTERS.search(target):
                 for r in regs(args)[1:]:  # skip the object the method is called on
                     if r in const:
-                        out["keys"].add(const[r])
+                        key, origin = const[r]
+                        out["keys"].add(key)
+                        if capture_evidence and key not in out["dex_evidence"]:
+                            out["dex_evidence"][key] = dex_excerpt(
+                                method, origin, {"offset": offset, "opcode": op, "operands": text}
+                            )
             if DECRYPT_CALLS.search(target):
                 out["decrypt"].add(target)
             if NETWORK_CALLS.search(target):
@@ -106,16 +124,22 @@ def scan_method(method) -> dict:
     return out
 
 
-def serializer_fields(cls) -> set[str]:
-    """Field names of a Kotlin @Serializable class = the JSON keys it parses."""
-    names = set()
+def serializer_fields(cls) -> dict:
+    """Record the constants used by the serializer candidate heuristic."""
+    fields = {}
     for m in cls.get_methods():
         if m.get_name() != "<clinit>" or not m.get_code():
             continue
-        for ins in m.get_code().get_bc().get_instructions():
-            if ins.get_name().startswith("const-string"):
-                names.add(ins.get_output().split(",", 1)[1].strip().strip('"'))
-    return names
+        for offset, ins in m.get_instructions_idx():
+            op = ins.get_name()
+            if op.startswith("const-string"):
+                text = ins.get_output()
+                key = text.split(",", 1)[1].strip().strip('"')
+                if key not in fields:
+                    fields[key] = dex_excerpt(
+                        m, {"offset": offset, "opcode": op, "operands": text}
+                    )
+    return fields
 
 
 def planted_value(key: str) -> str:
@@ -128,6 +152,7 @@ def analyze(apk_path: Path, overrides: dict, only: set | None = None) -> dict:
     handlers = find_handlers(apk)
     result = {
         "app": apk.get_package(),
+        "app_name": app_label(apk.get_app_name()),
         "version": apk.get_androidversion_name(),
         "apk_sha256": hashlib.sha256(real_path.read_bytes()).hexdigest(),
         "handler_classes": handlers,
@@ -152,7 +177,7 @@ def analyze(apk_path: Path, overrides: dict, only: set | None = None) -> dict:
             if any(name.startswith(f) for f in families):
                 classes[name] = cls
 
-    keys = {}  # key -> where it was found
+    keys = {}  # key -> first code location and supporting instructions
     decrypt, network, next_hop = set(), set(), set()
 
     # 1. The handler itself.
@@ -160,7 +185,7 @@ def analyze(apk_path: Path, overrides: dict, only: set | None = None) -> dict:
         for m in classes[name].get_methods():
             found = scan_method(m)
             for k in found["keys"]:
-                keys.setdefault(k, f"{name} {m.get_name()}")
+                keys.setdefault(k, (f"{name} {m.get_name()}", found["dex_evidence"][k]))
             network |= found["network"]
             decrypt |= found["decrypt"]
             if m.get_name() in HANDLER_METHODS:
@@ -171,23 +196,27 @@ def analyze(apk_path: Path, overrides: dict, only: set | None = None) -> dict:
         for m in classes[name].get_methods():
             found = scan_method(m)
             for k in found["keys"]:
-                keys.setdefault(k, f"{name} {m.get_name()}")
+                keys.setdefault(k, (f"{name} {m.get_name()}", found["dex_evidence"][k]))
             network |= found["network"]
             decrypt |= found["decrypt"]
 
     # 3. Whole family: payload data classes (Kotlin serializers) and any decryption.
     for name, cls in classes.items():
         if name.endswith("$$serializer;"):
-            fields = {f for f in serializer_fields(cls) if f.count(".") < 2}  # drop the class's own name
+            fields = {f: evidence for f, evidence in serializer_fields(cls).items()
+                      if f.count(".") < 2}  # drop the class's own name
             # Only data classes that look like a notification payload.
             if any(w in f for f in fields for w in ("content", "message", "body", "title")):
-                for f in fields:
-                    keys.setdefault(f, name)
+                for f, evidence in fields.items():
+                    keys.setdefault(f, (name, evidence))
         for m in cls.get_methods():
-            decrypt |= scan_method(m)["decrypt"]
+            decrypt |= scan_method(m, capture_evidence=False)["decrypt"]
 
     clean = {k: v for k, v in keys.items() if LOOKS_LIKE_KEY.match(k) and not RESERVED_KEY.match(k) and "/" not in k}
-    result["keys"] = [{"key": k, "found_in": v} for k, v in sorted(clean.items())]
+    result["keys"] = [
+        {"key": k, "found_in": location, "dex_evidence": evidence}
+        for k, (location, evidence) in sorted(clean.items())
+    ]
     result["uses_decryption"] = bool(decrypt)
     result["decryption_evidence"] = sorted(decrypt)[:10]
     result["network_call_in_handler"] = bool(network)

@@ -1,0 +1,26 @@
+{
+  "schema_version": 3,
+  "run_id": "20261201T130000Z_588565c230",
+  "package": "com.sfgg.pushtest",
+  "delivery_mode": "live",
+  "method": "controlled_fcm_send",
+  "status": "accepted",
+  "sender_mode": "leaky",
+  "message_id": "projects/fixture-project/messages/fixture-588565c230127221ac19e8ff",
+  "prepared_at": "2026-12-01T13:00:15Z",
+  "confirmed_at": "2026-12-01T13:00:16Z",
+  "placements": {
+    "message_body": {
+      "value": "My dragon ate my homework. [AUDIT-BODY-6587299FBB3417B8]",
+      "category": "content",
+      "placement_status": "planned",
+      "representation": "plaintext"
+    },
+    "sender": {
+      "value": "Captain Pancakes [AUDIT-META-6BB6FFBCD78634FA]",
+      "category": "metadata",
+      "placement_status": "planned",
+      "representation": "plaintext"
+    }
+  }
+}

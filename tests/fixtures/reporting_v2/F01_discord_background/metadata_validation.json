@@ -1,0 +1,22 @@
+{
+  "run_id": "20261201T120000Z_f3c3d67e82",
+  "package": "com.discord",
+  "verification_method": "researcher_supplied_expected_values",
+  "expected_values_private": {
+    "user_username": "Captain Pancakes",
+    "user_id": "100000000000000001",
+    "receiving_user_id": "100000000000000002",
+    "channel_id": "100000000000000003",
+    "message_id": "100000000000000004"
+  },
+  "field_results": {
+    "user_username": "exact_match",
+    "user_id": "exact_match",
+    "receiving_user_id": "exact_match",
+    "channel_id": "exact_match",
+    "message_id": "exact_match"
+  },
+  "field_semantics": {
+    "user_username": "sender_display_name"
+  }
+}

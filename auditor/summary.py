@@ -7,6 +7,8 @@ from pathlib import Path
 from matcher import match_run
 from auditor.compare import compare_run
 from auditor.regression import compare_runs
+from auditor.provenance import public_ref
+from auditor.static_view import static_detail
 
 
 def load_json(path):
@@ -15,11 +17,11 @@ def load_json(path):
     )
 
 
-def summarize_run(path):
+def summarize_run(path, inputs_path=None):
     path = Path(path)
 
     run = load_json(path / "run.json")
-    report = match_run(path)
+    report = match_run(path, inputs_path)
 
     fields = {}
 
@@ -47,7 +49,14 @@ def summarize_run(path):
                     "form": hit["form"]
                 }
                 for hit in finding.get("notification_hits", [])
-            ]
+            ],
+
+            # Record-level provenance without values or routing IDs.
+            "evidence_refs": [
+                public_ref(ref)
+                for ref in finding.get("evidence_refs", [])
+            ],
+            "evidence_counts": finding.get("evidence_counts")
         }
 
     coverage = report.get("instrumentation_coverage", {})
@@ -97,6 +106,11 @@ def summarize_run(path):
         "potential_exposure_fields":
             report.get("potential_exposure_fields", []),
 
+        "candidate_fields":
+            report.get("candidate_fields", []),
+
+        "correlation_method": report.get("correlation_method"),
+
         "verified_metadata_fields":
             metadata.get("verified_metadata_fields", []),
 
@@ -125,6 +139,10 @@ def summarize_static(path, experiments):
 
     return {
         "package": static["app"],
+        "app_name": static.get("app_name"),
+        "app_homepage": static.get("app_homepage"),
+        "fixture_origin": static.get("fixture_origin"),
+        "apk_source": static.get("apk_source"),
         "app_version": static["version"],
         "base_apk_sha256": static["apk_sha256"],
         "handler_classes": static["handler_classes"],
@@ -137,12 +155,16 @@ def summarize_static(path, experiments):
         "network_calls_detected":
             static["network_call_in_handler"],
         "matching_experiment_ids": matching_runs,
+        "key_locations": {
+            entry["key"]: entry["locations"]
+            for entry in static_detail(static)["keys"]
+        },
         "scope": "base APK and heuristic code analysis"
     }
 
 
 def build_summary(run_paths, static_paths,
-                  static_live=None, differential=None):
+                  static_live=None, differential=None, inputs=None):
 
     selected = {Path(path).resolve() for path in run_paths}
 
@@ -157,8 +179,10 @@ def build_summary(run_paths, static_paths,
             "Comparison experiments must appear in the selected matrix"
         )
 
+    inputs = inputs or {}
+
     experiments = [
-        summarize_run(path)
+        summarize_run(path, inputs.get(str(path)))
         for path in run_paths
     ]
 

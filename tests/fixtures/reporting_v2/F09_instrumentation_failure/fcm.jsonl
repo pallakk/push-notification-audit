@@ -1,0 +1,2 @@
+{"run_id": "20261201T130000Z_21d42ea8b9", "package": "com.sfgg.pushtest", "event": "attach_error", "timestamp": "2026-12-01T13:00:05Z", "error": "Generated attach timeout"}
+{"run_id": "20261201T130000Z_21d42ea8b9", "package": "com.sfgg.pushtest", "event": "coverage_gap", "timestamp": "2026-12-01T13:00:06Z", "reason": "Target process unavailable"}

@@ -2,7 +2,8 @@
     [ValidateSet(30, 34)]
     [int]$Api = 34,
 
-    [string]$SdkRoot = ""
+    [string]$SdkRoot = "",
+    [switch]$ToolsOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,8 +34,10 @@ $env:ANDROID_HOME = $SdkRoot
 $env:ANDROID_SDK_ROOT = $SdkRoot
 
 Write-Host "[CONFIG] SDK: $SdkRoot"
-Write-Host "[CONFIG] Android API: $Api"
-Write-Host "[CONFIG] Image: google_apis/x86_64"
+if (-not $ToolsOnly) {
+    Write-Host "[CONFIG] Android API: $Api"
+    Write-Host "[CONFIG] Image: google_apis/x86_64"
+}
 
 # Locate Java.
 
@@ -169,7 +172,9 @@ $Packages = [ordered]@{
     "build-tools;34.0.0" = "build-tools\34.0.0\aapt2.exe"
 }
 
-$Packages[$Image] = "system-images\android-$Api\google_apis\x86_64\system.img"
+if (-not $ToolsOnly) {
+    $Packages[$Image] = "system-images\android-$Api\google_apis\x86_64\system.img"
+}
 
 $Missing = @()
 
@@ -207,6 +212,11 @@ foreach ($Package in $Packages.Keys) {
     if (-not (Test-Path (Join-Path $SdkRoot $Packages[$Package]))) {
         throw "SDK component missing after setup: $Package"
     }
+}
+
+if ($ToolsOnly) {
+    Write-Host "[PASS] Android SDK tooling ready"
+    return
 }
 
 Write-Host "`n=== Hardware acceleration ==="

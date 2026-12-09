@@ -1,0 +1,29 @@
+{
+  "fixture_origin": "generated_test_data",
+  "app": "com.example.chat",
+  "version": "1.0.0-fixture",
+  "apk_sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+  "handler_classes": [
+    "Lcom/example/chat/PushService;"
+  ],
+  "keys": [
+    {
+      "key": "channel_id",
+      "found_in": "Lcom/example/chat/PushService; onMessageReceived"
+    },
+    {
+      "key": "message_content",
+      "found_in": "Lcom/example/chat/PushService; onMessageReceived"
+    },
+    {
+      "key": "sender_name",
+      "found_in": "Lcom/example/chat/Payload$$serializer;"
+    }
+  ],
+  "uses_decryption": false,
+  "decryption_evidence": [],
+  "network_call_in_handler": false,
+  "network_evidence": [],
+  "fake_payloads": [],
+  "notes": []
+}

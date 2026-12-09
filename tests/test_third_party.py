@@ -153,5 +153,53 @@ class ThirdPartyTests(unittest.TestCase):
         self.assertEqual(r["correlated_message_ids"], 1)
 
 
+    def test_generic_application(self):
+
+        self.run["package"] = "org.example.messenger"
+
+        for event in self.fcm + self.notifications:
+            event["package"] = self.run["package"]
+
+        report = self.report()
+
+        self.assertEqual(
+            report["label"], "Confirmed exposure"
+        )
+
+        self.assertEqual(
+            report["package"], "org.example.messenger"
+        )
+
+    def test_generic_application_without_marker(self):
+
+        self.run["package"] = "org.example.messenger"
+
+        for event in self.fcm + self.notifications:
+            event["package"] = self.run["package"]
+
+        self.payload["payload"]["extras"] = {
+            "message": "unrelated message"
+        }
+
+        self.assertEqual(
+            self.report()["label"], "Inconclusive"
+        )
+
+    def test_legacy_body_marker(self):
+
+        marker = "FCM_AUDIT_BODY_1234567890ABCDEF"
+
+        self.run["marker"] = marker
+        self.run["planted_values"]["message_body"]["value"] = marker
+
+        self.payload["payload"]["extras"] = {
+            "message": marker
+        }
+
+        self.assertEqual(
+            self.report()["label"], "Confirmed exposure"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

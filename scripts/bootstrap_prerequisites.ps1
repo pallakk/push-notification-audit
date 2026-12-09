@@ -196,7 +196,10 @@ function Install-Dependency {
         Out-Host
 
     if ($LASTEXITCODE -ne 0) {
-        throw "Installation failed: $Package"
+        throw ("WinGet could not install $Package (exit $LASTEXITCODE). " +
+            "Review the source error above. On a managed computer, ask your IT administrator " +
+            "for an approved installation of Python 3.13 x64, JDK 17, or Node.js 22+ as applicable. " +
+            "Then rerun setup without -InstallPrerequisites.")
     }
 
     Refresh-ProcessPath

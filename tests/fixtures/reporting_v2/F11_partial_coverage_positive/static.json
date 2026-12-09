@@ -1,0 +1,115 @@
+{
+  "app": "com.discord",
+  "version": "351.11 Stable",
+  "apk_sha256": "a3e82f1082f8f26c84ae38c357a391b34926b0cb4389a3906171431fb6126e23",
+  "handler_classes": [
+    "com.discord.notifications.service.NotificationService"
+  ],
+  "keys": [
+    {
+      "key": "channel_id",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "channel_type",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "from",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "google.delivered_priority",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "google.message_id",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "google.original_priority",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "google.sent_time",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "message",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "message_content",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "message_flags",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "message_id",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "notif_type_id",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "receiving_user_id",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "type",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "user_avatar",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "user_id",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "user_username",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    }
+  ],
+  "uses_decryption": false,
+  "network_call_in_handler": false,
+  "fixture_origin": "generated_test_data"
+}

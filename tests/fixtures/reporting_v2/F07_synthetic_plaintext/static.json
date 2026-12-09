@@ -1,0 +1,43 @@
+{
+  "app": "com.sfgg.pushtest",
+  "version": "1.0-fixture",
+  "apk_sha256": "669f47781a10d9b03fbb26fa83a5eab7320529c49cf32dfadff4e857617c6ece",
+  "handler_classes": [
+    "com.sfgg.pushtest.PushService"
+  ],
+  "keys": [
+    {
+      "key": "text",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "sender",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "ciphertext",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "nonce",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    },
+    {
+      "key": "msg_id",
+      "found_in": [
+        "Generated example code reference"
+      ]
+    }
+  ],
+  "uses_decryption": true,
+  "network_call_in_handler": false,
+  "fixture_origin": "generated_test_data"
+}

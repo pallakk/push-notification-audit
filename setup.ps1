@@ -28,14 +28,23 @@
 
     [string]$PythonExe = "",
 
-    [switch]$InstallPrerequisites
+    [switch]$InstallPrerequisites,
+
+    [string]$PreflightApk = "",
+
+    [ValidateSet("auto", "host", "swiftshader")]
+    [string]$Gpu = "auto",
+
+    [switch]$Synthetic,
+
+    [switch]$HostOnly
 )
 
 $ErrorActionPreference = "Stop"
 
 $Repo = $PSScriptRoot
 
-if ($Port % 2 -ne 0) {
+if (-not $HostOnly -and $Port % 2 -ne 0) {
     throw "Emulator port must be even."
 }
 
@@ -55,6 +64,11 @@ $env:ANDROID_HOME = $SdkRoot
 $env:ANDROID_SDK_ROOT = $SdkRoot
 
 $Serial = "emulator-$Port"
+. "$Repo\scripts\device_lock.ps1"
+$DeviceLock = $null
+if (-not $HostOnly) {
+    $DeviceLock = Enter-AuditDeviceLock -Repo $Repo -Serial $Serial
+}
 
 Push-Location $Repo
 
@@ -65,13 +79,17 @@ try {
     Write-Host " Automated Environment Setup"
     Write-Host "===================================="
 
-    Write-Host "`n[CONFIG] Emulator: $Name"
-    Write-Host "[CONFIG] Android API: $Api"
-    Write-Host "[CONFIG] RAM: $RamMB MB"
-    Write-Host "[CONFIG] CPU cores: $Cores"
-    Write-Host "[CONFIG] Storage: $StorageGB GB"
-    Write-Host "[CONFIG] Device profile: $Profile"
-    Write-Host "[CONFIG] Serial: $Serial"
+    if ($HostOnly) {
+        Write-Host "`n[CONFIG] Host preparation only"
+    } else {
+        Write-Host "`n[CONFIG] Emulator: $Name"
+        Write-Host "[CONFIG] Android API: $Api"
+        Write-Host "[CONFIG] RAM: $RamMB MB"
+        Write-Host "[CONFIG] CPU cores: $Cores"
+        Write-Host "[CONFIG] Storage: $StorageGB GB"
+        Write-Host "[CONFIG] Device profile: $Profile"
+        Write-Host "[CONFIG] Serial: $Serial"
+    }
 
     Write-Host "`n=== 1/6: Host dependencies ==="
 
@@ -87,7 +105,7 @@ try {
         $HostOptions["PythonExe"] = $PythonExe
     }
 
-    & "$Repo\scripts\bootstrap_host.ps1" @HostOptions
+    & "$Repo\scripts\bootstrap_host.ps1" -Resume @HostOptions
 
     $VenvPython = Join-Path $Repo ".venv\Scripts\python.exe"
 
@@ -95,11 +113,27 @@ try {
         throw "Repository Python environment missing."
     }
 
+    if ($PreflightApk -and -not $HostOnly) {
+        $PreflightArgs = @("-m", "auditor.apk_preflight", $PreflightApk, "--api", "$Api")
+        if ($Synthetic) {
+            $PreflightArgs += "--synthetic"
+        }
+        & $VenvPython @PreflightArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "APK preflight failed. Review the diagnostic above."
+        }
+    }
+
     Write-Host "`n=== 2/6: Android SDK ==="
 
     & "$Repo\scripts\bootstrap_sdk.ps1" `
         -Api $Api `
-        -SdkRoot $SdkRoot
+        -SdkRoot $SdkRoot -ToolsOnly:$HostOnly
+
+    if ($HostOnly) {
+        Write-Host "[PASS] HOST READY. Provide an APK to audit.ps1 to select or prepare a managed emulator."
+        return
+    }
 
     Write-Host "`n=== 3/6: Emulator provisioning ==="
 
@@ -119,28 +153,42 @@ try {
         -Port $Port `
         -BootTimeoutSeconds $BootTimeoutSeconds `
         -Headless:$Headless `
+        -Gpu $Gpu `
+        -DeviceLock $DeviceLock `
         -SdkRoot $SdkRoot
 
     $Adb = Join-Path $SdkRoot "platform-tools\adb.exe"
+    & $VenvPython -m auditor.device_readiness --device $Serial --name $Name --adb $Adb
+    $CollectorsReady = $LASTEXITCODE -eq 0
 
     Write-Host "`n=== 5/6: Frida provisioning ==="
 
-    & $VenvPython -m auditor.provision_frida `
-        --device $Serial `
-        --name $Name `
-        --adb $Adb
+    if ($CollectorsReady) {
+        Write-Host "[REUSE] Verified Frida connectivity"
+    } else {
+        & $VenvPython -m auditor.provision_frida `
+            --device $Serial `
+            --name $Name `
+            --adb $Adb
 
-    if ($LASTEXITCODE -ne 0) {
-        throw "Frida provisioning failed."
+        if ($LASTEXITCODE -ne 0) {
+            throw "Frida provisioning failed."
+        }
+        & $VenvPython -m auditor.device_readiness --device $Serial --name $Name --adb $Adb
+        $CollectorsReady = $LASTEXITCODE -eq 0
     }
 
     Write-Host "`n=== 6/6: Notification listener ==="
 
-    & "$Repo\scripts\provision_listener.ps1" `
-        -Name $Name `
-        -Port $Port `
-        -SdkRoot $SdkRoot `
-        -PythonExe $VenvPython
+    if ($CollectorsReady) {
+        Write-Host "[REUSE] Verified notification listener access"
+    } else {
+        & "$Repo\scripts\provision_listener.ps1" `
+            -Name $Name `
+            -Port $Port `
+            -SdkRoot $SdkRoot `
+            -PythonExe $VenvPython
+    }
 
     Write-Host "`n=== Save environment manifest ==="
 
@@ -190,4 +238,7 @@ try {
 
 } finally {
     Pop-Location
+    if ($DeviceLock) {
+        Exit-AuditDeviceLock $DeviceLock
+    }
 }

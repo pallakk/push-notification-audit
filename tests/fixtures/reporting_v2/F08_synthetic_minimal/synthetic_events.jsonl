@@ -1,0 +1,4 @@
+{"run_id": "20261201T130000Z_ff238ab5a7", "package": "com.sfgg.pushtest", "event": "synthetic_listener_ready", "timestamp": "2026-12-01T13:00:05Z"}
+{"run_id": "20261201T130000Z_ff238ab5a7", "package": "com.sfgg.pushtest", "event": "synthetic_injection_started", "timestamp": "2026-12-01T13:00:14Z"}
+{"run_id": "20261201T130000Z_ff238ab5a7", "package": "com.sfgg.pushtest", "event": "synthetic_injection_completed", "timestamp": "2026-12-01T13:00:17Z"}
+{"run_id": "20261201T130000Z_ff238ab5a7", "package": "com.sfgg.pushtest", "event": "synthetic_observation_finished", "timestamp": "2026-12-01T13:01:10Z"}

@@ -5,6 +5,7 @@ import re
 from .contract import SCHEMA_VERSION
 from .correlation import same_run, timestamp
 from .findings import marker_hits, ALERT_FIELDS
+from .provenance import refs_for, count_summary
 
 PACKAGE = "com.sfgg.pushtest"
 
@@ -237,7 +238,20 @@ def evaluate_synthetic(run, receipt, events, notifications):
                     "Unexpected omitted marker in notification"
                 )
 
+            evidence_refs = refs_for(
+                eligible,
+                lambda r, v=spec["value"]: [
+                    h for h in marker_hits(
+                        {f: r.get(f) for f in ALERT_FIELDS}, v, True)
+                    if h["form"] == "plain"
+                ],
+                role="synthetic_notification", within_window=True,
+                input_name=name)
+
             findings[name] = {
+                "evidence_refs": evidence_refs,
+                "excluded_evidence_refs": [],
+                "evidence_counts": count_summary(evidence_refs),
                 "category": spec["category"],
                 "synthetic_input_field": FIELD_MAP[name],
                 "expected_representation": (

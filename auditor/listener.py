@@ -4,11 +4,44 @@ import json
 import shlex
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 from .device import Device, AuditError, validate_package
 
 APP = 'com.sfgg.notificationaudit'
 COMPONENT = APP + '/.AuditNotificationListener'
+HEARTBEAT_GRACE_SECONDS = 8
+
+
+def device_notification_window(start, end):
+    """Describe the device UTC seconds sampled at the observation boundaries."""
+    if end < start:
+        raise AuditError("Device clock moved backwards during observation")
+    return {
+        "start_epoch_inclusive": start,
+        "end_epoch_exclusive": end + 1,
+        "resolution_seconds": 1,
+        "clock_source": "android_device_utc",
+    }
+
+
+def listener_active_at(rows, device_epoch):
+    """Require a recent ready/heartbeat event after any reported disconnect."""
+    for row in reversed(rows):
+        event = row.get("event")
+        if event == "listener_disconnected":
+            return False
+        if event in ("listener_ready", "listener_heartbeat"):
+            try:
+                timestamp = datetime.fromisoformat(row["timestamp"])
+                if timestamp.tzinfo is None:
+                    return False
+                age = device_epoch - timestamp.timestamp()
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return False
+            # adb date +%s reports whole seconds, unlike the listener's UTC clock.
+            return -1 <= age <= HEARTBEAT_GRACE_SECONDS
+    return False
 
 class Listener:
     def __init__(self, device, run_id, package):
@@ -50,11 +83,20 @@ class Listener:
         raise AuditError('Listener not ready; grant Notification Access to the debug app.')
 
     def stop(self, output):
-        # Stop collecting first. Retain original on-device file for recovery.
-        self.configure(False)
-        time.sleep(.25)
+        try:
+            self.configure(False)
+            time.sleep(.25)
+        finally:
+            self.export(output)
+
+    def export(self, output):
+        """Keep a local snapshot in case the emulator becomes unreachable."""
         p = self.device.call('exec-out', 'run-as', APP, 'cat', self.remote)
-        output.write_bytes(p.stdout)
+        if output.exists() and output.stat().st_size > len(p.stdout):
+            raise AuditError("Listener returned fewer bytes than the previous snapshot; retained the previous evidence")
+        temporary = output.with_suffix(".jsonl.tmp")
+        temporary.write_bytes(p.stdout)
+        temporary.replace(output)
 
 
 def main():

@@ -1,0 +1,4 @@
+{"run_id": "20261201T120000Z_8cafb99046", "package": "com.discord", "event": "hook_ready", "timestamp": "2026-12-01T12:00:05Z", "pid": 12345}
+{"run_id": "20261201T120000Z_8cafb99046", "package": "com.discord", "event": "bundle_hook_ready", "timestamp": "2026-12-01T12:00:06Z", "pid": 12345}
+{"run_id": "20261201T120000Z_8cafb99046", "package": "com.discord", "event": "scenario_started", "timestamp": "2026-12-01T12:00:10Z", "marker": "The purple penguin stole my pancakes. [AUDIT-BODY-B8A31A76D6D5F3E4]"}
+{"run_id": "20261201T120000Z_8cafb99046", "package": "com.discord", "event": "observation_finished", "timestamp": "2026-12-01T12:01:10Z"}

@@ -2,16 +2,12 @@
 
 import argparse
 import json
-import re
 from pathlib import Path
 
 from .metadata_check import correlated_snapshots
 from .events import read_events
 from .metadata_findings import verify_metadata
-
-RESERVED = re.compile(
-    r"^(from|message_type|collapse_key|google[.].*|gcm[.].*)$"
-)
+from .field_classifier import INFRASTRUCTURE as RESERVED
 
 
 def compare_keys(static_keys, raw_dynamic_keys):
@@ -24,20 +20,25 @@ def compare_keys(static_keys, raw_dynamic_keys):
     }
 
     dynamic_keys = raw_dynamic_keys - reserved
+    reserved_static = {key for key in static_keys if RESERVED.match(key)}
+    relevant_static = static_keys - reserved_static
 
-    overlap = static_keys & dynamic_keys
+    overlap = relevant_static & dynamic_keys
 
     return {
         "static_candidate_count": len(static_keys),
+        "non_reserved_static_key_count": len(relevant_static),
+        "reserved_static_keys": sorted(reserved_static),
+        "field_filter_policy": "delivery_infrastructure_v2",
         "raw_dynamic_key_count": len(raw_dynamic_keys),
         "reserved_dynamic_keys": sorted(reserved),
         "non_reserved_dynamic_key_count": len(dynamic_keys),
         "overlap_count": len(overlap),
         "overlap_keys": sorted(overlap),
-        "static_only_count": len(static_keys - dynamic_keys),
-        "static_only_keys": sorted(static_keys - dynamic_keys),
-        "dynamic_only_count": len(dynamic_keys - static_keys),
-        "dynamic_only_keys": sorted(dynamic_keys - static_keys),
+        "static_only_count": len(relevant_static - dynamic_keys),
+        "static_only_keys": sorted(relevant_static - dynamic_keys),
+        "dynamic_only_count": len(dynamic_keys - relevant_static),
+        "dynamic_only_keys": sorted(dynamic_keys - relevant_static),
         "observed_key_recall_percent": round(
             100 * len(overlap) / len(dynamic_keys), 2
         ) if dynamic_keys else None
