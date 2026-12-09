@@ -158,7 +158,7 @@ def provision(device, name):
     expected_hash = sha256(binary)
 
     existing_hash = device.shell(
-        f"sha256sum {SERVER}", check=False
+        f"sha256sum {SERVER}", check=False, timeout=120
     ).split()
 
     if existing_hash:
@@ -184,7 +184,7 @@ def provision(device, name):
     device.shell(f"chmod 755 {SERVER}")
 
     remote_hash = device.shell(
-        f"sha256sum {SERVER}"
+        f"sha256sum {SERVER}", timeout=120
     ).split()[0]
 
     if remote_hash != expected_hash:

@@ -2,6 +2,7 @@
 
 import re
 import uuid
+import secrets
 
 SCHEMA_VERSION = 3
 
@@ -33,14 +34,69 @@ def validate_marker_fields(fields):
     return dict(fields)
 
 
+BODY_MESSAGES = (
+    "The purple penguin stole my pancakes.",
+    "A suspicious duck has entered the chat.",
+    "My dragon ate my homework.",
+    "The moon owes me five dollars.",
+    "Emergency meeting at the waffle factory."
+)
+
+SENDER_NAMES = (
+    "Captain Pancakes",
+    "Professor Penguin",
+    "Agent Waffle",
+    "Doctor Duck"
+)
+
+
 def new_marker(category):
-    """Generate a distinct marker for one experimental field."""
+    """Generate a readable, independently identifiable test value."""
+
     if category not in VALID_CATEGORIES:
         raise ValueError("Invalid marker category")
 
     prefix = "BODY" if category == "content" else "META"
 
-    return f"FCM_AUDIT_{prefix}_{uuid.uuid4().hex[:16].upper()}"
+    phrase = secrets.choice(
+        BODY_MESSAGES if category == "content"
+        else SENDER_NAMES
+    )
+
+    identifier = uuid.uuid4().hex[:16].upper()
+
+    return f"{phrase} [AUDIT-{prefix}-{identifier}]"
+
+
+def valid_marker(value, category):
+    """Accept current markers and historical v3 evidence."""
+
+    if (
+        not isinstance(value, str)
+        or category not in VALID_CATEGORIES
+    ):
+        return False
+
+    prefix = "BODY" if category == "content" else "META"
+
+    if re.fullmatch(
+        rf"FCM_AUDIT_{prefix}_[A-F0-9]{{16}}", value
+    ):
+        return True
+
+    phrases = (
+        BODY_MESSAGES if category == "content"
+        else SENDER_NAMES
+    )
+
+    return any(
+        re.fullmatch(
+            re.escape(phrase)
+            + rf" \[AUDIT-{prefix}-[A-F0-9]{{16}}\]",
+            value
+        )
+        for phrase in phrases
+    )
 
 
 def build_evidence_plan(delivery_mode="live", fields=None):

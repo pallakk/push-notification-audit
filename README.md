@@ -4,13 +4,123 @@ Checks what an Android app leaks through its push notifications (Firebase Cloud 
 
 EECS 498/598 Systems for Greater Good, University of Michigan, Fall 2026. Team: Pallak Dhabalia, Disha Saxena.
 
+## v0.1.0 ? Research Preview
+
+This is our first fixed research-testing release.
+
+Validated on a Windows x86_64 host with hardware virtualization,
+a managed Android 14 emulator, and Frida 17.24.3.
+
+### Quick start on another Windows computer
+
+Prerequisites:
+- Git
+- Internet connection
+- Hardware virtualization enabled
+- Sufficient disk space for the Android SDK and emulator
+- Administrator access if required to install host prerequisites
+
+Open PowerShell:
+
+```powershell
+git clone https://github.com/pallakk/push-notification-audit.git
+cd push-notification-audit
+git checkout v0.1.0
+powershell -ExecutionPolicy Bypass -File .\setup.ps1 -InstallPrerequisites
+```
+
+Accept any necessary installation and Android SDK license prompts.
+Wait for `[PASS] ENVIRONMENT READY`.
+
+### Audit your own APK
+
+Static analysis, without requiring a running emulator:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\audit.ps1 -Apk "C:\path\to\target.apk" -Mode static
+```
+
+Live FCM audit:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\audit.ps1 -Apk "C:\path\to\target.apk"
+```
+
+Complete application login using an authorized test account.
+Grant required application permissions, follow the terminal prompts,
+and send the generated experimental message from another device
+during the observation window.
+
+### Controlled synthetic experiment
+
+Use the team's controlled receiver APK, shared privately:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\audit.ps1 -Apk "C:\path\to\pushtest.apk" -Mode synthetic
+```
+
+Synthetic experiments do not require genuine Firebase delivery.
+Do not publish private receiver builds or Firebase credentials.
+
+### Reports
+
+Open `results/unified/<run_id>/audit_report.html` in any browser.
+
+The standalone HTML report includes:
+- Privacy finding and measurement quality.
+- Application identity and experiment configuration.
+- Generated experimental values and matched field locations.
+- Reconstructed matched notification content, when available.
+- Static candidate fields and methodological limitations.
+
+JSON and Markdown reports are also generated.
+Raw evidence is stored locally under `runs/`.
+
+### Troubleshooting
+
+If the emulator is offline or frozen, close the dedicated
+PushPrivacy-Audit emulator and rerun the setup or audit command.
+
+The startup script uses bounded ADB commands and refuses to
+continue with an unexpected emulator identity.
+
+Do not wipe unrelated emulators or delete experimental data.
+A failed experiment is not evidence of privacy protection.
+
+### Release validation
+
+- 165 automated tests passed locally.
+- Automatic environment preparation completed successfully.
+- Controlled APK identity matched the installed application.
+- Synthetic body and sender propagation were observed.
+- HTML report generated successfully.
+- Final synthetic audit exit code: 0.
+
+Independent fresh-machine device validation is in progress.
+
+### Known limitations
+
+- Dynamic setup is supported on Windows x86_64.
+- Static analysis can be run independently on other platforms.
+- Use a compatible single APK, or an already installed package.
+- Split-APK installation is not automated.
+- Physical phones and arbitrary external emulators are not yet supported.
+- Live experiments require a manual trigger unless a working automation
+  scenario is supplied.
+- Generalized third-party correlation is unit-tested; broader empirical
+  application validation remains ongoing.
+- Synthetic injection supports our controlled receiver only.
+- HTML notification previews are reconstructions, not screenshots.
+- The auditor observes the application-side SDK boundary, not network
+  traffic or server-side retention.
+- Three moderate npm dependency warnings remain under review.
+
 ## Project status and research contribution
 
 As of December 7, 2026, the integrated auditing tool has been
 validated on a managed Android emulator. The merged implementation
 has 158 passing automated tests, independently reproduced by Pallak
-from a fresh copy. The current local development version has 162
-passing tests.
+from a fresh copy. The v0.1.0 research preview has 165 passing tests.
 
 The tool brings together:
 
@@ -138,8 +248,8 @@ Synthetic mode only works on our test app (`com.sfgg.pushtest`). Building it nee
 ```
 
 1. The tool installs the app and waits. Log in with a **test account** and press Enter.
-2. It prints a marker (for example `FCM_AUDIT_BODY_3F9A123456789ABC`).
-3. From another device, send a message containing that marker before the watch window ends (60 seconds by default).
+2. It prints a marker (for example `The purple penguin stole my pancakes. [AUDIT-BODY-1234567890ABCDEF]`).
+3. From another device, send a message containing that marker before the indicated observation window ends.
 
 Ready-made test setups are in `scenarios/`: our test app (`controlled-leaky`, `controlled-encrypted`, `controlled-sync`) and Discord (`discord-dm-background`, `discord-dm-foreground`, `discord-idle-background`).
 
@@ -188,39 +298,15 @@ capture files as sensitive research data.
 - We see the push inside the app's Firebase code, not on the network itself.
 - Emulator only. The tool refuses to run on a real phone.
 
-## Development roadmap (December 7)
+## Future development
 
-The current development branch is `feat/bring-your-own-apk`.
-
-Locally implemented and unit-tested changes include generalized
-third-party body-marker correlation, readable test messages,
-and a 120-second default live observation window.
-
-Automatic managed-emulator recovery has been partially validated:
-the emulator restarted successfully, but a Frida checksum timeout
-prevented completion of that recovery attempt.
-
-The intended final researcher interface is:
-
-```powershell
-.\audit.ps1 -Apk .\target.apk
-```
-
-Planned device options will distinguish:
-
-- Managed emulator: automatically created or reused by the tool.
-- Existing emulator: researcher-owned compatible Android emulator.
-- Physical phone: authorized, already-rooted research device.
-
-Physical phone support, external emulator support and HTML reports
-are not yet implemented in the merged version.
-
-The planned HTML report will present planted test values,
-matching payload locations, notification previews, static findings,
-measurement errors and a plain-language interpretation.
-
-Additional applications and independent device reproduction are
-still required for broader validation.
+- Independent fresh-computer validation.
+- Existing external emulator support.
+- Authorized rooted physical phone support.
+- Automated split-APK installation.
+- Additional real-world application experiments.
+- Improved evidence visualization.
+- Cross-version privacy regression validation.
 
 ## Privacy rules
 

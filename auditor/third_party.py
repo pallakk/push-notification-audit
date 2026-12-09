@@ -2,7 +2,7 @@
 
 import re
 
-from .contract import SCHEMA_VERSION
+from .contract import SCHEMA_VERSION, valid_marker
 from .correlation import (
     same_run,
     timestamp,
@@ -26,7 +26,12 @@ def evaluate_third_party(run, fcm, notifications):
     if (
         run.get("schema_version") != SCHEMA_VERSION
         or run.get("delivery_mode") != "live"
-        or run.get("package") != "com.discord"
+        or not isinstance(run.get("package"), str)
+        or not re.fullmatch(
+            r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+",
+            run["package"]
+        )
+        or run["package"] == "com.sfgg.pushtest"
     ):
         raise ValueError("Unsupported third-party experiment")
 
@@ -34,10 +39,7 @@ def evaluate_third_party(run, fcm, notifications):
         set(fields) != {"message_body"}
         or body.get("category") != "content"
         or body.get("value") != marker
-        or not isinstance(marker, str)
-        or not re.fullmatch(
-            r"FCM_AUDIT_BODY_[A-F0-9]{16}", marker
-        )
+        or not valid_marker(marker, "content")
     ):
         raise ValueError("Invalid third-party body marker")
 
@@ -241,7 +243,7 @@ def evaluate_third_party(run, fcm, notifications):
         "problems": sorted(set(problems)),
         "limitations": [
             "Third-party sender acceptance is not independently verified.",
-            "Correlation is based on a unique planted body marker.",
+            "Correlation is based on the exact planted test message.",
             "Findings apply only to the monitored SDK boundary.",
             "Marker absence cannot establish third-party confidentiality.",
             "Notification matches do not establish FCM origin.",

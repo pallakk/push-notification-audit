@@ -268,14 +268,6 @@ def match_run(run_dir: Path) -> dict:
                 "Synthetic evaluation not implemented yet"
             )
 
-        if run.get("package") not in {
-            "com.sfgg.pushtest", "com.discord"
-        }:
-            return inconclusive_report(
-                run_dir, run,
-                "Third-party correlation not implemented yet"
-            )
-
         receipt_path = run_dir / "trigger.json"
 
         receipt = (

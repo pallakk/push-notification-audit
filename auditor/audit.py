@@ -23,6 +23,7 @@ from auditor.device_lock import device_run_lock
 from auditor.run import execute, load_config
 from auditor.synthetic_run import collect, PACKAGE
 from auditor.summary import build_summary, markdown_report
+from auditor.html_report import html_report
 
 
 def digest(path):
@@ -147,6 +148,20 @@ def _audit(args, run_id):
 
     if args.mode == "static":
 
+        summary = build_summary([], [static_path])
+
+        write_json(output / "audit_summary.json", summary)
+
+        (output / "audit_summary.md").write_text(
+            markdown_report(summary), encoding="utf-8"
+        )
+
+        (output / "audit_report.html").write_text(
+            html_report(summary), encoding="utf-8"
+        )
+
+        print("[REPORT]", output / "audit_report.html")
+
         print("[PASS] Static analysis complete")
         print("[NOTE] Static findings are not live exposure evidence")
 
@@ -223,12 +238,10 @@ def _audit(args, run_id):
 
     if args.mode == "live":
 
-        if package not in {PACKAGE, "com.discord"}:
-
+        if package != PACKAGE:
             print(
-                "[LIMITATION] Collection supported, but "
-                "formal correlation for this package "
-                "is not implemented."
+                "[INFO] Third-party audit: send the exact "
+                "generated test message to this app."
             )
 
         config_path = args.config
@@ -242,7 +255,12 @@ def _audit(args, run_id):
                 "scenario": "manual_live",
                 "delivery_mode": "live",
                 "app_state": args.state,
-                "observe_seconds": args.observe_seconds
+                "observe_seconds": args.observe_seconds,
+                "marker_fields": (
+                    {"message_body": "content", "sender": "metadata"}
+                    if package == PACKAGE
+                    else {"message_body": "content"}
+                )
             })
 
         runner_args = SimpleNamespace(
@@ -306,10 +324,19 @@ def _audit(args, run_id):
         encoding="utf-8"
     )
 
+    run_metadata = json.loads(
+        (run_path / "run.json").read_text(encoding="utf-8-sig")
+    )
+
+    (output / "audit_report.html").write_text(
+        html_report(summary, run_metadata),
+        encoding="utf-8"
+    )
+
     print("[VERDICT]", report["label"])
     print("[QUALITY]", report.get("measurement_quality"))
     print("[EVIDENCE]", run_path)
-    print("[REPORT]", output / "audit_summary.md")
+    print("[REPORT]", output / "audit_report.html")
 
     if status == 130:
         return 130
@@ -378,7 +405,7 @@ def main():
 
     if args.observe_seconds is None:
         args.observe_seconds = (
-            15 if args.mode == "synthetic" else 60
+            15 if args.mode == "synthetic" else 120
         )
 
     maximum = 120 if args.mode == "synthetic" else 1800

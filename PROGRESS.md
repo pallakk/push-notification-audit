@@ -32,6 +32,48 @@ Entry template:
 
 ## Progress Log
 
+### 2026-12-08: v0.1.0 release candidate validated
+
+**Who:** Disha
+
+**What:**
+- Added standalone HTML reporting for unified audits.
+- Added bounded ADB startup commands and offline-device detection.
+- Normalized emulator console output while preserving identity checks.
+- Increased storage inspection timeout for slower initialization.
+- Recovered an unresponsive managed emulator without intentionally
+  wiping its AVD.
+- Completed automatic environment preparation and the final
+  APK-based synthetic audit.
+
+**Results:**
+- 165 automated tests passed.
+- Frida binary integrity and version verified.
+- Independent notification listener smoke test passed.
+- Five static candidate keys identified.
+- Installed APK identity verified.
+- Synthetic body propagated into notification text.
+- Synthetic sender propagated into notification title.
+- Verdict: Potential exposure.
+- Measurement quality: complete_within_scope.
+- Standalone HTML report generated.
+- Audit exit code: 0.
+
+**Evidence:** Local experiment 20261209T001858Z_8aca80629f
+(December 8 local time; run identifier uses UTC).
+
+**Release scope:** Managed Windows Android emulator, static/live/synthetic
+audit modes, generalized marker correlation, JSON/Markdown/HTML reports.
+
+**Next:** Pallak's independent fresh-machine validation, followed by
+broader application support and compatibility improvements.
+
+**Limitations:** Emulator startup can require manual recovery.
+Physical phone and external emulator support are deferred.
+The clean-machine device pipeline has not yet been independently
+validated.
+
+
 > Dates below are when each step was confirmed done. Fix any date that's off.
 
 ### 2026-12-07: Evaluation results and bring-your-own-APK development

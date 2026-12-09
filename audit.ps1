@@ -24,7 +24,11 @@
     [ValidateRange(5, 1800)]
     [int]$ObserveSeconds,
 
-    [switch]$Ready
+    [switch]$Ready,
+
+    [switch]$NoAutoSetup,
+
+    [switch]$InstallPrerequisites
 )
 
 $ErrorActionPreference = "Stop"
@@ -44,9 +48,7 @@ if ($Port % 2 -ne 0) {
 
 $Python = Join-Path $Repo ".venv\Scripts\python.exe"
 
-if (-not (Test-Path $Python)) {
-    throw "Run setup.ps1 first."
-}
+
 
 $Arguments = @(
     "-m", "auditor.audit",
@@ -116,11 +118,122 @@ if ($NeedsDevice) {
 
     $Adb = Join-Path $SdkRoot "platform-tools\adb.exe"
 
-    if (-not (Test-Path $Adb)) {
-        throw "ADB not found. Run setup.ps1 or specify -SdkRoot."
+    $Serial = "emulator-$Port"
+
+    $Lock = Join-Path $Repo "runs\$Serial.lock"
+
+    if (Test-Path $Lock) {
+        throw "Another experiment may be active on $Serial."
+    }
+
+    $Manifest = Join-Path $Repo `
+        "tools\bootstrap\$Name.environment.json"
+
+    $Existing = $null
+
+    if (Test-Path $Manifest) {
+        $Existing = Get-Content $Manifest -Raw |
+            ConvertFrom-Json
+    }
+
+    $EnvironmentReady = $false
+
+    if (
+        (Test-Path $Python) -and
+        (Test-Path $Adb) -and
+        $Existing -and
+        $Existing.setup_status -eq "ready" -and
+        $Existing.device_serial -eq $Serial
+    ) {
+
+        Push-Location $Repo
+
+        try {
+
+            $Probe = @"
+import sys
+try:
+    import frida
+    from auditor.device import Device, SERVER
+    from auditor.provision_frida import verify_device
+
+    device = Device(sys.argv[1], sys.argv[2])
+    verify_device(device, sys.argv[3])
+
+    if not device.shell("pidof frida-server", check=False):
+        raise RuntimeError("Frida server is not running")
+
+    if device.shell(SERVER + " --version") != frida.__version__:
+        raise RuntimeError("Frida version mismatch")
+
+    frida.get_device(device.serial, timeout=10).enumerate_processes()
+
+    enabled = device.shell(
+        "settings --user 0 get secure enabled_notification_listeners"
+    ).split(":")
+
+    app = "com.sfgg.notificationaudit"
+
+    if not any(x in enabled for x in (
+        app + "/.AuditNotificationListener",
+        app + "/" + app + ".AuditNotificationListener"
+    )):
+        raise RuntimeError("Notification listener permission missing")
+
+    device.shell("run-as " + app + " id")
+
+    print("[PASS] Existing research environment verified")
+
+except Exception as exc:
+    print("[SETUP REQUIRED]", exc)
+    sys.exit(1)
+"@
+
+            $Probe | & $Python - $Serial $Adb $Name
+
+            $EnvironmentReady = ($LASTEXITCODE -eq 0)
+
+        } finally {
+            Pop-Location
+        }
+    }
+
+    if (-not $EnvironmentReady) {
+
+        if ($NoAutoSetup) {
+            throw "Environment not ready. Run setup.ps1."
+        }
+
+        Write-Host "`n[SETUP] Preparing managed research emulator"
+
+        $Options = @{
+            Name = $Name
+            Port = $Port
+            SdkRoot = $SdkRoot
+            InstallPrerequisites = [bool]$InstallPrerequisites
+        }
+
+        if ($Existing) {
+
+            $Options["Api"] = [int]$Existing.android_api
+            $Options["RamMB"] = [int]$Existing.ram_mb
+            $Options["Cores"] = [int]$Existing.cpu_cores
+            $Options["StorageGB"] = [int]$Existing.storage_gb
+            $Options["Profile"] = $Existing.device_profile
+        }
+
+        & "$Repo\setup.ps1" @Options
+
+        if (-not (Test-Path $Python) -or -not (Test-Path $Adb)) {
+            throw "Automatic setup did not produce required tools."
+        }
     }
 
     $Arguments += @("--adb", $Adb)
+}
+
+if (-not (Test-Path $Python)) {
+    throw "Python environment missing. Follow README setup instructions."
 }
 
 Push-Location $Repo

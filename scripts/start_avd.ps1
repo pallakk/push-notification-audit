@@ -57,18 +57,79 @@ if ($Config.avd_name -ne $Name) {
     throw "AVD manifest identity mismatch."
 }
 
+function Invoke-AdbBounded {
+    param(
+        [string[]]$Arguments,
+        [int]$TimeoutSeconds = 15,
+        [switch]$AllowFailure
+    )
+
+    $Process = New-Object System.Diagnostics.Process
+
+    try {
+        foreach ($Argument in $Arguments) {
+            if ($Argument -match '["\\\r\n]') {
+                throw "Unsupported ADB argument."
+            }
+        }
+
+        $Process.StartInfo.FileName = $Adb
+
+        $Process.StartInfo.Arguments = (
+            ($Arguments | ForEach-Object {
+                '"' + $_ + '"'
+            }) -join " "
+        )
+
+        $Process.StartInfo.UseShellExecute = $false
+        $Process.StartInfo.CreateNoWindow = $true
+        $Process.StartInfo.RedirectStandardOutput = $true
+        $Process.StartInfo.RedirectStandardError = $true
+
+        $null = $Process.Start()
+
+        $Stdout = $Process.StandardOutput.ReadToEndAsync()
+        $Stderr = $Process.StandardError.ReadToEndAsync()
+
+        if (-not $Process.WaitForExit($TimeoutSeconds * 1000)) {
+
+            try {
+                $Process.Kill()
+            } catch {}
+
+            Write-Host "[TIMEOUT] ADB $($Arguments -join ' ')"
+
+            throw "ADB operation exceeded $TimeoutSeconds seconds."
+        }
+
+        if (-not $Stdout.Wait(2000) -or -not $Stderr.Wait(2000)) {
+            throw "ADB output could not be collected."
+        }
+
+        if ($Process.ExitCode -ne 0) {
+            throw "ADB failed: $($Stderr.Result.Trim())"
+        }
+
+        return ($Stdout.Result -split '[\r\n]+' |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ -ne "" })
+
+    } catch {
+        if ($AllowFailure) {
+            return
+        }
+
+        throw
+
+    } finally {
+        $Process.Dispose()
+    }
+}
+
 function Invoke-AdbProbe {
     param([string[]]$Arguments)
 
-    try {
-        $Output = @(& $Adb @Arguments 2>$null)
-
-        if ($LASTEXITCODE -eq 0) {
-            return $Output
-        }
-    } catch {
-        return
-    }
+    Invoke-AdbBounded -Arguments $Arguments -AllowFailure
 }
 
 function Get-AvdName {
@@ -93,16 +154,34 @@ Write-Host "[CONFIG] AVD: $Name"
 Write-Host "[CONFIG] Serial: $Serial"
 Write-Host "[CONFIG] Headless requested: $Headless"
 
-$Devices = @(& $Adb devices)
+Write-Host "[CHECK] Enumerating connected Android devices"
 
-if ($LASTEXITCODE -ne 0) {
-    throw "Could not enumerate ADB devices."
-}
+$Devices = @(
+    Invoke-AdbBounded -Arguments @("devices")
+)
 
 $Running = @(
     $Devices | ForEach-Object {
-        if ($_ -match '^(emulator-\d+)\s+\S+') {
-            $Matches[1]
+
+        if ($_ -match '^(emulator-\d+)\s+(\S+)') {
+
+            $DetectedSerial = $Matches[1]
+            $DetectedState = $Matches[2]
+
+            if (
+                $DetectedSerial -eq $Serial -and
+                $DetectedState -ne "device"
+            ) {
+                throw (
+                    "Research emulator $Serial is $DetectedState. " +
+                    "Close the frozen emulator and rerun the audit. " +
+                    "No AVD data has been intentionally erased."
+                )
+            }
+
+            if ($DetectedState -eq "device") {
+                $DetectedSerial
+            }
         }
     }
 )
@@ -210,8 +289,8 @@ if (-not $Ready) {
 Write-Host "[PASS] Android boot completed"
 Write-Host "[PASS] AVD identity verified"
 
-$Api = & $Adb -s $Serial shell getprop ro.build.version.sdk
-$Abi = & $Adb -s $Serial shell getprop ro.product.cpu.abi
+$Api = Invoke-AdbBounded -Arguments @("-s", $Serial, "shell", "getprop ro.build.version.sdk")
+$Abi = Invoke-AdbBounded -Arguments @("-s", $Serial, "shell", "getprop ro.product.cpu.abi")
 
 if ("$Api".Trim() -ne "$($Config.android_api)") {
     throw "Unexpected Android API."
@@ -230,11 +309,9 @@ if ((Get-AvdName $Serial) -ne $Name) {
     throw "AVD identity changed."
 }
 
-& $Adb -s $Serial root
-
-if ($LASTEXITCODE -ne 0) {
-    throw "ADB root request failed."
-}
+Invoke-AdbBounded -Arguments @(
+    "-s", $Serial, "root"
+) -TimeoutSeconds 30
 
 $Deadline = (Get-Date).AddSeconds(45)
 $RootReady = $false
@@ -262,10 +339,11 @@ if (-not $RootReady) {
 
 Write-Host "[PASS] Root access verified"
 
-$Gms = & $Adb -s $Serial shell pm path com.google.android.gms
+$Gms = Invoke-AdbBounded -Arguments @(
+    "-s", $Serial, "shell", "pm path com.google.android.gms"
+)
 
 if (
-    $LASTEXITCODE -ne 0 -or
     "$Gms" -notmatch "package:"
 ) {
     throw "Google Play services missing."
@@ -275,9 +353,9 @@ Write-Host "[PASS] Google Play services installed"
 
 Write-Host "`n=== Runtime hardware ==="
 
-& $Adb -s $Serial shell "grep MemTotal /proc/meminfo"
-& $Adb -s $Serial shell "cat /sys/devices/system/cpu/online"
-& $Adb -s $Serial shell "df -h /data"
+Invoke-AdbBounded -Arguments @("-s", $Serial, "shell", "grep MemTotal /proc/meminfo")
+Invoke-AdbBounded -Arguments @("-s", $Serial, "shell", "cat /sys/devices/system/cpu/online")
+Invoke-AdbBounded -Arguments @("-s", $Serial, "shell", "df -h /data") -TimeoutSeconds 90
 
 Write-Host "`n[PASS] Dedicated research emulator ready"
 Write-Host "[DEVICE] $Serial"

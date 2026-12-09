@@ -4,6 +4,7 @@ from auditor.contract import (
     SCHEMA_VERSION,
     build_evidence_plan,
     validate_marker_fields,
+    valid_marker,
 )
 
 
@@ -44,17 +45,27 @@ class EvidenceContractTests(unittest.TestCase):
             3
         )
 
-        self.assertTrue(
-            values["message_body"]["value"].startswith(
-                "FCM_AUDIT_BODY_"
-            )
-        )
+        self.assertTrue(valid_marker(
+            values["message_body"]["value"], "content"
+        ))
 
-        self.assertTrue(
-            values["sender"]["value"].startswith(
-                "FCM_AUDIT_META_"
-            )
-        )
+        self.assertTrue(valid_marker(
+            values["sender"]["value"], "metadata"
+        ))
+
+    def test_historical_markers_remain_valid(self):
+
+        self.assertTrue(valid_marker(
+            "FCM_AUDIT_BODY_1234567890ABCDEF", "content"
+        ))
+
+        self.assertFalse(valid_marker(
+            "FCM_AUDIT_META_1234567890ABCDEF", "content"
+        ))
+
+        self.assertFalse(valid_marker(
+            "an ordinary unrelated message", "content"
+        ))
 
     def test_markers_unique_across_runs(self):
         markers = {
