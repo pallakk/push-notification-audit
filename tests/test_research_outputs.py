@@ -252,3 +252,17 @@ class CompareTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MissingEvidenceTests(unittest.TestCase):
+
+    def test_missing_notifications_file(self):
+        folder = G / "fixture_missing_notifications"
+        model = build_run_model(folder)
+        s = shareable_model(model)
+        self.assertEqual(s["verdict"], "Confirmed exposure")
+        self.assertEqual(s["measurement_quality"], "partial")
+        self.assertIn("LISTENER_UNAVAILABLE", [d["code"] for d in s["diagnostics"]])
+        self.assertNotIn("notifications.jsonl", s["evidence_check"]["present_files"])
+        listener = next(c for c in s["checks"] if c["check"] == "listener_initialized")
+        self.assertEqual(listener["status"], "failed")

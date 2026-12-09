@@ -145,6 +145,11 @@ def main():
               fcm_extra_lines=[(2, '{"event": "fcm_payload", "trunc'),
                                (4, '["not", "an", "object"]')])
 
+    # 3b. Missing evidence: confirmed payload, but notifications.jsonl absent.
+    rid = "fixture_missing_notifications"
+    write_run(rid, run_json(rid), fcm_rows(rid, deepcopy(leaky_extras)), [])
+    (ROOT / rid / "notifications.jsonl").unlink()
+
     # 4. Non-messaging app with typed inputs and no message-body marker.
     import base64
     cal = "com.example.calendar"

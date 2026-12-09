@@ -78,22 +78,27 @@ Raw evidence is stored locally under `runs/`.
 
 ### Regenerate reports offline (no emulator)
 
-Reports can be rebuilt from evidence that already exists, on any computer with Python. No emulator, Android SDK, Frida, Firebase credentials, internet or app account is needed. Evidence files are only read, never changed.
+Reports can be rebuilt from existing evidence on any computer with Python. No emulator, Android SDK, Frida, Firebase credentials, internet or app account is needed. Evidence files are only read, never changed.
 
 ```
 python -m auditor.report --run runs/<run_id> --static results/unified/<run_id>/static.json --out reports/<name>
-python -m auditor.report --static results/unified/<run_id>/static.json --out reports/<name>
+python -m auditor.report --run runs/<run_id> --out reports/<name> --private     # adds the private developer report
+python -m auditor.report --campaign campaign.json --out research_results       # many apps
+python -m auditor.report --compare runs/<a> runs/<b> --out reports/<name>      # field-level comparison
+python -m auditor.manifest verify reports/<name>/manifest.json runs/<run_id>   # integrity check
 ```
 
-`--run` and `--static` can be repeated. The output folder gets `audit_summary.json`, `audit_summary.md`, `audit_report.html` and `evidence_check.json`. The last one lists which evidence files were found and gives the file and line number of any unreadable record. The output folder must be outside the run folder.
+Main outputs: `report.html` (readable, shareable after review), `findings.json`, `manifest.json`, and, only with `--private`, `developer_report.html` (full evidence inspector, do not share). The v0.1 `audit_report.html` and `audit_summary.*` are still written.
 
-Try it on the generated test fixtures:
+For apps without a message screen (calendar, health, finance), put a private `experiment_inputs.json` in the run folder to define the sensitive values being tested.
+
+Try it on generated test fixtures:
 
 ```
-python -m auditor.report --run tests/fixtures/generated/fixture_third_party_confirmed --static tests/fixtures/generated/static_example_chat.json --out reports/fixture_demo
+python -m auditor.report --run tests/fixtures/reporting_v2/F01_discord_background --static tests/fixtures/reporting_v2/F01_discord_background/static.json --out reports/fixture_demo --private
 ```
 
-The fixtures in `tests/fixtures/generated/` are invented test data, not real evidence. See `tests/fixtures/README.md`.
+Fixtures in `tests/fixtures/` are invented test data, not real evidence. Full details: [`docs/ANALYSIS_V2.md`](docs/ANALYSIS_V2.md).
 
 ### Troubleshooting
 
