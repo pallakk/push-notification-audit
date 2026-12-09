@@ -1,2 +1,2 @@
-{"timestamp": "2026-01-01T11:59:59+00:00", "run_id": "fixture_third_party_no_marker", "package": "com.example.chat", "event": "listener_ready"}
-{"timestamp": "2026-01-01T12:00:21+00:00", "run_id": "fixture_third_party_no_marker", "package": "com.example.chat", "event": "notification_posted", "title": "Fixture Sender", "text": "You have a new message", "key": "0|com.example.chat|1"}
+{"timestamp": "2026-01-01T12:00:02.500000+00:00", "run_id": "fixture_third_party_no_marker", "package": "com.example.chat", "event": "listener_ready"}
+{"timestamp": "2026-01-01T12:00:24.500000+00:00", "run_id": "fixture_third_party_no_marker", "package": "com.example.chat", "event": "notification_posted", "title": "Fixture Sender", "text": "You have a new message", "key": "0|com.example.chat|1"}

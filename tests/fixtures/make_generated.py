@@ -21,10 +21,14 @@ APK_SET_SHA = "0" * 63 + "2"
 MARKER = "The purple penguin stole my pancakes. [AUDIT-BODY-0123456789ABCDEF]"
 RECEIVE = "com.google.android.c2dm.intent.RECEIVE"
 
+# The device clock runs 3.5 s ahead of the host clock in every fixture.
+# Run boundaries and SDK payloads use host time; notifications use device time.
+DEVICE_CLOCK_OFFSET = 3.5
+
 
 def run_json(run_id):
     return {
-        "fixture_label": LABEL,
+        "fixture_origin": LABEL,
         "schema_version": 3,
         "run_id": run_id,
         "package": PACKAGE,
@@ -51,6 +55,7 @@ def run_json(run_id):
         "errors": [],
         "coverage_gap": False,
         "both_collectors_ready": True,
+        "device_clock_offset_seconds": DEVICE_CLOCK_OFFSET,
         "observation_started_at": "2026-01-01T12:00:00+00:00",
         "finished_at": "2026-01-01T12:01:05+00:00",
         "environment": {
@@ -90,8 +95,9 @@ def fcm_rows(run_id, extras):
 
 def notification_rows(run_id, text):
     return [
-        event(run_id, "listener_ready", "2026-01-01T11:59:59+00:00"),
-        event(run_id, "notification_posted", "2026-01-01T12:00:21+00:00",
+        # Device clock: host 11:59:59 and 12:00:21 plus the 3.5 s offset.
+        event(run_id, "listener_ready", "2026-01-01T12:00:02.500000+00:00"),
+        event(run_id, "notification_posted", "2026-01-01T12:00:24.500000+00:00",
               title="Fixture Sender", text=text, key="0|com.example.chat|1"),
     ]
 
@@ -140,7 +146,7 @@ def main():
                                (4, '["not", "an", "object"]')])
 
     static = {
-        "fixture_label": LABEL,
+        "fixture_origin": LABEL,
         "app": PACKAGE,
         "version": "1.0.0-fixture",
         "apk_sha256": APK_SHA,

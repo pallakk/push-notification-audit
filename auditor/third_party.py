@@ -7,6 +7,7 @@ from .correlation import (
     same_run,
     timestamp,
     normalize_fcm_id,
+    scope_notifications,
     RECEIVE_ACTIONS,
 )
 from .findings import marker_hits, ALERT_FIELDS
@@ -179,15 +180,23 @@ def evaluate_third_party(run, fcm, notifications):
             message_ids.add(message_id)
 
     # Notification matches are supporting observations,
-    # not independently correlated FCM deliveries.
-    for event in notifications:
-        if event.get("event") != "notification_posted":
-            continue
+    # not independently correlated FCM deliveries. Only notifications
+    # inside the device-clock observation window count.
+    inside, outside, window_report, window_problems, window_limits = (
+        scope_notifications(run, notifications, start, end)
+    )
+    problems.extend(window_problems)
 
-        alert_hits.extend(marker_hits({
-            name: event.get(name)
-            for name in ALERT_FIELDS
-        }, marker))
+    def alert_values(event):
+        return {name: event.get(name) for name in ALERT_FIELDS}
+
+    for event in inside:
+        alert_hits.extend(marker_hits(alert_values(event), marker))
+
+    # A unique marker cannot legitimately appear before the experiment
+    # started or after it ended; that indicates a chronology problem.
+    if any(marker_hits(alert_values(e), marker) for e in outside):
+        problems.append("Marker notification outside observation window")
 
     confirmed = bool(matches)
 
@@ -248,5 +257,6 @@ def evaluate_third_party(run, fcm, notifications):
             "Marker absence cannot establish third-party confidentiality.",
             "Notification matches do not establish FCM origin.",
             "Metadata exposure has not been independently validated."
-        ]
+        ] + window_limits,
+        "notification_window": window_report
     }

@@ -4,6 +4,7 @@ import base64
 
 from .correlation import (
     correlate_controlled,
+    scope_notifications,
     same_run,
     timestamp,
 )
@@ -120,6 +121,18 @@ def evaluate_controlled(run, receipt, fcm, notifications):
     if bad_events & (fcm_events | notification_events):
         problems.append("Instrumentation failure or gap recorded")
 
+    # Used only if the observation window cannot be established below:
+    # notifications are kept but reported as not time-checked.
+    window_notifications = [
+        e for e in notifications
+        if e.get("event") == "notification_posted"
+    ]
+    window_report = {"method": "not_checked", "tolerance_seconds": None}
+    window_limits = [
+        "Notification timing could not be checked because the "
+        "observation window was not established."
+    ]
+
     try:
         start = timestamp(run.get("observation_started_at"))
         finished = timestamp(run.get("finished_at"))
@@ -142,6 +155,20 @@ def evaluate_controlled(run, receipt, fcm, notifications):
 
             if not start <= end <= finished:
                 raise ValueError("Invalid observation end")
+
+        (window_notifications, outside, window_report,
+         window_problems, window_limits) = scope_notifications(
+            run, notifications, start, end
+        )
+        problems.extend(window_problems)
+
+        if any(
+            marker_hits({f: e.get(f) for f in ALERT_FIELDS}, spec["value"])
+            for e in outside
+            for spec in fields.values()
+            if isinstance(spec, dict) and spec.get("value")
+        ):
+            problems.append("Marker notification outside observation window")
 
         if not isinstance(receipt, dict):
             raise ValueError("Acceptance receipt missing")
@@ -186,6 +213,7 @@ def evaluate_controlled(run, receipt, fcm, notifications):
 
         problems.extend(correlation_problems)
 
+
     except (ValueError, KeyError, TypeError, AttributeError) as e:
         problems.append(str(e))
 
@@ -211,10 +239,7 @@ def evaluate_controlled(run, receipt, fcm, notifications):
                 event["payload"]["extras"], marker
             ))
 
-        for event in notifications:
-            if event.get("event") != "notification_posted":
-                continue
-
+        for event in window_notifications:
             values = {
                 field: event.get(field)
                 for field in ALERT_FIELDS
@@ -275,5 +300,6 @@ def evaluate_controlled(run, receipt, fcm, notifications):
             "Findings apply only to the monitored SDK boundary.",
             "Marker absence is not proof of encryption.",
             "Notification marker matches do not independently prove FCM origin."
-        ]
+        ] + window_limits,
+        "notification_window": window_report
     }

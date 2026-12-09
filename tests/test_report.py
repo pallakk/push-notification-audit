@@ -46,7 +46,7 @@ class FixtureLabelTests(unittest.TestCase):
         for path in labeled:
             with self.subTest(path=path.parent.name):
                 data = json.loads(path.read_text(encoding="utf-8"))
-                self.assertEqual(data["fixture_label"], "generated_test_data")
+                self.assertEqual(data["fixture_origin"], "generated_test_data")
 
 
 class OfflineReportTests(unittest.TestCase):

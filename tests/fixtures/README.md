@@ -1,10 +1,14 @@
 # Test fixtures
 
+## `reporting_v2/` — GENERATED TEST DATA (from Disha)
+
+Eleven fixtures (F01 to F11) covering the main experiment outcomes, each with an `expected.json` verdict. Checked by `tests/test_reporting_fixtures.py`. See `reporting_v2/README.md`.
+
 ## `generated/` — GENERATED TEST DATA
 
 Every file in `generated/` is invented. No value was captured from a real device, app, account or Firebase project. Do not present these files as empirical evidence.
 
-Each `run.json` and `static_example_chat.json` carries `"fixture_label": "generated_test_data"`.
+Each `run.json` and `static_example_chat.json` carries `"fixture_origin": "generated_test_data"`.
 
 Regenerate them with:
 

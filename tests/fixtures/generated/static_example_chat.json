@@ -1,5 +1,5 @@
 {
-  "fixture_label": "generated_test_data",
+  "fixture_origin": "generated_test_data",
   "app": "com.example.chat",
   "version": "1.0.0-fixture",
   "apk_sha256": "0000000000000000000000000000000000000000000000000000000000000001",
