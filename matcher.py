@@ -31,6 +31,11 @@ from auditor.coverage import summarize_sources
 from auditor.notification_coverage import summarize_notifications
 from auditor.evidence import read_jsonl_records
 from auditor.provenance import tag_records
+from auditor.experiment_inputs import InputsError, find_inputs, load_inputs
+from auditor.generalized import evaluate_generalized
+from auditor.metadata_verify import (
+    discord_expected_metadata, verify_expected_metadata,
+)
 
 ALERT_FIELDS = ("title", "text", "bigText", "subText", "textLines")
 
@@ -194,7 +199,7 @@ def inconclusive_report(run_dir, run, reason):
     }
 
 
-def match_run(run_dir: Path) -> dict:
+def match_run(run_dir: Path, inputs_path=None) -> dict:
     """Dispatch experiments according to their evidence schema."""
     run_dir = Path(run_dir)
     run = {}
@@ -292,16 +297,69 @@ def match_run(run_dir: Path) -> dict:
             run_dir / "notifications.jsonl"
         )
 
+        inputs_file = (
+            Path(inputs_path) if inputs_path is not None
+            else find_inputs(run_dir)
+        )
+        inputs = None
+
+        if inputs_file is not None and run["package"] != "com.sfgg.pushtest":
+            try:
+                inputs = load_inputs(inputs_file, run)
+            except InputsError as exc:
+                report = inconclusive_report(
+                    run_dir, run, "Invalid experiment inputs"
+                )
+                report["notes"].append(str(exc))
+                return report
+
         if run["package"] == "com.sfgg.pushtest":
             result = evaluate_controlled(
                 run, receipt, fcm, notifications
             )
+        elif inputs is not None:
+            result = evaluate_generalized(
+                run, fcm, notifications, inputs
+            )
+            correlated = result.pop("_correlated_payload_events")
+
+            expected = {}
+            validation_path = run_dir / "metadata_validation.json"
+            if run["package"] == "com.discord" and validation_path.is_file():
+                expected.update(discord_expected_metadata(json.loads(
+                    validation_path.read_text(encoding="utf-8-sig"))))
+            expected.update(inputs["expected_metadata"])
+
+            if expected:
+                result["metadata_validation"] = verify_expected_metadata(
+                    expected, correlated
+                )
+            else:
+                result["metadata_validation"] = {"status": "not_validated"}
+
+            result["experiment_inputs"] = {
+                "scenario": inputs["scenario"],
+                "description": inputs["description"],
+                "fields": {
+                    name: {
+                        "category": spec["category"],
+                        "match_policy": spec["match_policy"],
+                        "entry_status": spec["entry_status"],
+                        "shareable": spec["shareable"],
+                    }
+                    for name, spec in inputs["sensitive_fields"].items()
+                },
+                "expected_metadata": {
+                    name: {"semantic_category": spec["semantic_category"]}
+                    for name, spec in expected.items()
+                },
+            }
         else:
             result = evaluate_third_party(
                 run, fcm, notifications
             )
 
-        if run["package"] == "com.discord":
+        if run["package"] == "com.discord" and inputs is None:
             validation_path = run_dir / "metadata_validation.json"
 
             result["metadata_validation"] = {
@@ -326,6 +384,15 @@ def match_run(run_dir: Path) -> dict:
                     metadata = verify_metadata(
                         run, snapshots, validation
                     )
+
+                    # Same values through the general verifier: adds
+                    # verification levels and observed field paths.
+                    general = verify_expected_metadata(
+                        discord_expected_metadata(validation),
+                        [{"payload": {"extras": s}} for s in snapshots],
+                    )
+                    metadata["verification_levels"] = general["verification_levels"]
+                    metadata["observed_paths"] = general["observed_paths"]
 
                     result["metadata_validation"] = metadata
 

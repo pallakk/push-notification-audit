@@ -145,6 +145,101 @@ def main():
               fcm_extra_lines=[(2, '{"event": "fcm_payload", "trunc'),
                                (4, '["not", "an", "object"]')])
 
+    # 4. Non-messaging app with typed inputs and no message-body marker.
+    import base64
+    cal = "com.example.calendar"
+    rid = "fixture_calendar_generalized"
+    run = run_json(rid)
+    run.update({"package": cal, "scenario": "private_appointment"})
+    for key in ("marker", "planted_value", "planted_values"):
+        run.pop(key)
+    def cal_event(kind, ts, **fields):
+        return {**event(rid, kind, ts, **fields), "package": cal}
+    note = "Bring insurance card for the Dr. Pancakes visit"
+    extras = {
+        "google.message_id": "0:fixture-calendar-1",
+        "event_title": "Appointment with Dr. Pancakes",
+        "event_start": "2027-01-17T09:30:00-05:00",
+        "location": "Example Medical Center",
+        "calendar_id": "fixture-calendar-0001",
+        "reminder_minutes": "30",
+        "note_b64": base64.b64encode(note.encode()).decode(),
+    }
+    sync = {"google.message_id": "0:fixture-calendar-2", "sync_date": "2027-01-17"}
+    fcm = [
+        cal_event("hook_ready", "2026-01-01T11:59:58+00:00"),
+        {**sdk_payload(rid, extras), "package": cal},
+        {**sdk_payload(rid, sync, ts="2026-01-01T12:00:40+00:00"), "package": cal},
+        cal_event("observation_finished", "2026-01-01T12:01:00+00:00"),
+    ]
+    notes = [
+        cal_event("listener_ready", "2026-01-01T12:00:02.500000+00:00"),
+        cal_event("notification_posted", "2026-01-01T12:00:24.500000+00:00",
+                  title="Appointment with Dr. Pancakes", text="Tomorrow at 9:30",
+                  notificationKey="0|com.example.calendar|7"),
+    ]
+    write_run(rid, run, fcm, notes)
+    inputs = {
+        "fixture_origin": LABEL,
+        "inputs_schema_version": 1,
+        "run_id": rid,
+        "package": cal,
+        "scenario": "private_appointment",
+        "description": "We created a private medical appointment in a test "
+                       "calendar account and waited for its reminder notification.",
+        "sensitive_fields": {
+            "appointment_title": {"value": "Appointment with Dr. Pancakes",
+                                  "category": "health", "match_policy": "exact_text",
+                                  "entry_status": "confirmed_entered", "shareable": True},
+            "appointment_date": {"value": "2027-01-17", "category": "health",
+                                 "match_policy": "typed_date"},
+            "appointment_location": {"value": "Example Medical Center",
+                                     "category": "location", "match_policy": "exact_text"},
+            "reminder_minutes": {"value": 30, "category": "activity",
+                                 "match_policy": "typed_numeric",
+                                 "expected_field_path": ["reminder_minutes"]},
+            "appointment_note": {"value": note, "category": "health",
+                                 "match_policy": "exact_text"},
+            "patient_weight": {"value": 75, "category": "health",
+                               "match_policy": "typed_numeric"},
+        },
+        "expected_metadata": {
+            "calendar_account": {"value": "fixture-calendar-0001",
+                                 "semantic_category": "account_device_identifier"},
+        },
+    }
+    (ROOT / rid / "experiment_inputs.json").write_text(
+        json.dumps(inputs, indent=2) + "\n", encoding="utf-8")
+
+    # 5. Only low-entropy values match: must stay a candidate, not confirmed.
+    rid = "fixture_weak_match_only"
+    run = run_json(rid)
+    run.update({"package": cal, "scenario": "private_appointment"})
+    for key in ("marker", "planted_value", "planted_values"):
+        run.pop(key)
+    def weak_event(kind, ts, **fields):
+        return {**event(rid, kind, ts, **fields), "package": cal}
+    fcm = [
+        weak_event("hook_ready", "2026-01-01T11:59:58+00:00"),
+        {**sdk_payload(rid, {"google.message_id": "0:fixture-weak-1",
+                             "sync_date": "2027-01-17", "count": "75"}), "package": cal},
+        weak_event("observation_finished", "2026-01-01T12:01:00+00:00"),
+    ]
+    notes = [weak_event("listener_ready", "2026-01-01T12:00:02.500000+00:00")]
+    write_run(rid, run, fcm, notes)
+    weak_inputs = {
+        "fixture_origin": LABEL,
+        "inputs_schema_version": 1, "run_id": rid, "package": cal,
+        "sensitive_fields": {
+            "appointment_date": {"value": "2027-01-17", "category": "health",
+                                 "match_policy": "typed_date"},
+            "patient_weight": {"value": 75, "category": "health",
+                               "match_policy": "typed_numeric"},
+        },
+    }
+    (ROOT / rid / "experiment_inputs.json").write_text(
+        json.dumps(weak_inputs, indent=2) + "\n", encoding="utf-8")
+
     static = {
         "fixture_origin": LABEL,
         "app": PACKAGE,

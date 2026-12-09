@@ -21,6 +21,8 @@ python tests/fixtures/make_generated.py
 | `fixture_third_party_confirmed` | Exact body marker in a primary Firebase SDK payload, all collection checks pass | Confirmed exposure | complete_within_scope |
 | `fixture_third_party_no_marker` | A payload arrived, but the marker is not in it | Inconclusive | inconclusive |
 | `fixture_malformed_evidence` | Same confirmed payload, plus a broken JSON line (line 3) and a non-object line (line 5) in `fcm.jsonl` | Confirmed exposure | partial |
+| `fixture_calendar_generalized` | Calendar app, no message-body marker; typed inputs in `experiment_inputs.json` (text, date, number, Base64-encoded note, metadata) | Confirmed exposure | complete_within_scope |
+| `fixture_weak_match_only` | Only a date and a number match; nothing corroborates them | Inconclusive (candidate matches) | inconclusive |
 | `static_example_chat.json` | Static analysis output for the same fake APK hash | n/a | n/a |
 
 ## `sanitized/` (not yet created)

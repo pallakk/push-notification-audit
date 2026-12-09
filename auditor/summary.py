@@ -16,11 +16,11 @@ def load_json(path):
     )
 
 
-def summarize_run(path):
+def summarize_run(path, inputs_path=None):
     path = Path(path)
 
     run = load_json(path / "run.json")
-    report = match_run(path)
+    report = match_run(path, inputs_path)
 
     fields = {}
 
@@ -105,6 +105,11 @@ def summarize_run(path):
         "potential_exposure_fields":
             report.get("potential_exposure_fields", []),
 
+        "candidate_fields":
+            report.get("candidate_fields", []),
+
+        "correlation_method": report.get("correlation_method"),
+
         "verified_metadata_fields":
             metadata.get("verified_metadata_fields", []),
 
@@ -150,7 +155,7 @@ def summarize_static(path, experiments):
 
 
 def build_summary(run_paths, static_paths,
-                  static_live=None, differential=None):
+                  static_live=None, differential=None, inputs=None):
 
     selected = {Path(path).resolve() for path in run_paths}
 
@@ -165,8 +170,10 @@ def build_summary(run_paths, static_paths,
             "Comparison experiments must appear in the selected matrix"
         )
 
+    inputs = inputs or {}
+
     experiments = [
-        summarize_run(path)
+        summarize_run(path, inputs.get(str(path)))
         for path in run_paths
     ]
 

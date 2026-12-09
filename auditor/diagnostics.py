@@ -189,6 +189,20 @@ CATALOG = {
         "No finding can be made.",
         "See the private diagnostic details for the exact reason.",
     ),
+    "WEAK_MATCH_UNCORROBORATED": (
+        "matching", "evaluation",
+        "Weak match without corroboration",
+        "A low-entropy value (such as a date, number or short text) appeared, but nothing independent ties it to the experiment.",
+        "The match is reported as a candidate only, not as confirmed exposure.",
+        "Provide the expected field path, pair it with a distinctive value, or repeat with a changed value.",
+    ),
+    "INVALID_INPUTS": (
+        "experiment_inputs", "ingestion",
+        "Invalid experiment inputs file",
+        "The researcher-supplied experiment inputs file could not be read or does not match this run.",
+        "No finding can be made from those inputs.",
+        "Check the inputs file format, run_id and package.",
+    ),
     "UNCLASSIFIED_PROBLEM": (
         "analysis", "evaluation",
         "Other measurement problem",
@@ -284,6 +298,9 @@ PROBLEM_CODES = {
     "no marker recorded in run.json": "UNSUPPORTED_EXPERIMENT",
     "synthetic evaluation not implemented yet": "UNSUPPORTED_EXPERIMENT",
     "legacy evidence insufficient for negative exposure findings": "LEGACY_EVIDENCE",
+    "no sdk payload correlated by a distinctive or corroborated value": "NO_MATCHING_MARKER",
+    "weak match without independent corroboration": "WEAK_MATCH_UNCORROBORATED",
+    "invalid experiment inputs": "INVALID_INPUTS",
 }
 
 PREFIX_CODES = (
@@ -296,7 +313,7 @@ PREFIX_CODES = (
 BLOCKING = {
     "SDK_HOOK_NOT_ATTACHED", "NO_MATCHING_MARKER", "INVALID_CHRONOLOGY",
     "RECEIPT_PROBLEM", "SYNTHETIC_SETUP", "UNSUPPORTED_EXPERIMENT",
-    "EVALUATION_ERROR", "CANDIDATE_ONLY",
+    "EVALUATION_ERROR", "CANDIDATE_ONLY", "INVALID_INPUTS",
 }
 
 

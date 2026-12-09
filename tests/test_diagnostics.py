@@ -13,6 +13,7 @@ REPORTING = Path(__file__).parent / "fixtures" / "reporting_v2"
 EVALUATORS = [
     "auditor/third_party.py", "auditor/findings.py",
     "auditor/synthetic_findings.py", "auditor/correlation.py", "matcher.py",
+    "auditor/generalized.py", "auditor/live_scope.py",
 ]
 
 

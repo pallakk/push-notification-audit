@@ -1,0 +1,3 @@
+{"timestamp": "2026-01-01T11:59:58+00:00", "run_id": "fixture_weak_match_only", "package": "com.example.calendar", "event": "hook_ready"}
+{"timestamp": "2026-01-01T12:00:20+00:00", "run_id": "fixture_weak_match_only", "package": "com.example.calendar", "event": "fcm_payload", "delivery_mode": "live", "instrumentation_source": "firebase_sdk_handle_intent", "payload": {"action": "com.google.android.c2dm.intent.RECEIVE", "extras": {"google.message_id": "0:fixture-weak-1", "sync_date": "2027-01-17", "count": "75"}}}
+{"timestamp": "2026-01-01T12:01:00+00:00", "run_id": "fixture_weak_match_only", "package": "com.example.calendar", "event": "observation_finished"}
