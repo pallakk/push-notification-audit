@@ -8,6 +8,7 @@ from matcher import match_run
 from auditor.compare import compare_run
 from auditor.regression import compare_runs
 from auditor.provenance import public_ref
+from auditor.static_view import static_detail
 
 
 def load_json(path):
@@ -150,6 +151,10 @@ def summarize_static(path, experiments):
         "network_calls_detected":
             static["network_call_in_handler"],
         "matching_experiment_ids": matching_runs,
+        "key_locations": {
+            entry["key"]: entry["locations"]
+            for entry in static_detail(static)["keys"]
+        },
         "scope": "base APK and heuristic code analysis"
     }
 
