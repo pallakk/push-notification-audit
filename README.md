@@ -298,6 +298,15 @@ Raw dynamic evidence is saved separately under `runs/<run_id>/`.
 | trigger.json | Controlled live Firebase acceptance receipt, when available |
 | injection.json | Synthetic injection receipt, when applicable |
 
+New live runs record host UTC observation start and finish in
+`observation_started_at` and `observation_finished_at` when observation
+begins. When both Android clock samples are available and ordered,
+`device_notification_window` records the first sampled Unix second
+and the second after the last sample, using the existing synthetic-run
+format. Its one-second resolution is coarser than notification callback
+timestamps. Older live runs and runs that fail before collection may
+lack these fields.
+
 Possible privacy findings:
 
 - **Confirmed exposure:** correlated sensitive content was observed

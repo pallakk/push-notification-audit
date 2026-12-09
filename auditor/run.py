@@ -11,7 +11,7 @@ from pathlib import Path
 from .device import Device, AuditError, ROOT, validate_package
 from .events import Events, utc, read_events
 from .device_lock import device_run_lock
-from .listener import Listener, listener_active_at
+from .listener import Listener, device_notification_window, listener_active_at
 from .resilient import Collector
 from .fingerprint import fingerprint_installed_apks
 from .app_state import (
@@ -118,7 +118,7 @@ def heartbeat_problem(rows, start, end):
 
 
 def device_epoch(device):
-    return float(device.shell('date +%s'))
+    return int(device.shell('date +%s'))
 
 
 def execute(args, *, run_id=None, lock_held=False):
@@ -280,8 +280,14 @@ def _execute(args, run_id):
         print(f'[FAIL] {e}', flush=True)
     finally:
         if observation_start is not None:
-            try: observation_end = device_epoch(device)
-            except Exception as e: errors.append(f'End clock: {e}')
+            meta["observation_finished_at"] = utc()
+            try:
+                observation_end = device_epoch(device)
+                meta["device_notification_window"] = device_notification_window(
+                    observation_start, observation_end
+                )
+            except (AuditError, ValueError) as e:
+                errors.append(f'End clock: {e}')
         if collector is not None and not collector.close():
             errors.append('Collector worker did not stop cleanly.')
         if fcm_events is not None:

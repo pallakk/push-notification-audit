@@ -5,7 +5,7 @@ from pathlib import Path
 from auditor.device import validate_package, AuditError
 from auditor.events import Events, read_events
 from auditor.run import summarize, load_config, heartbeat_problem
-from auditor.listener import listener_active_at
+from auditor.listener import device_notification_window, listener_active_at
 from auditor.onboarding import notification_permission
 from auditor.apk_preflight import inspect_apk, check_compatibility
 
@@ -47,6 +47,14 @@ class DevicePipelineTests(unittest.TestCase):
         self.assertFalse(listener_active_at([heartbeat], 20))
         self.assertFalse(listener_active_at([heartbeat, disconnect], 11))
         self.assertTrue(listener_active_at([disconnect, heartbeat], 11))
+
+    def test_device_window_preserves_resolution_and_rejects_backwards_clock(self):
+        self.assertEqual(device_notification_window(10, 10), {
+            'start_epoch_inclusive': 10, 'end_epoch_exclusive': 11,
+            'resolution_seconds': 1, 'clock_source': 'android_device_utc',
+        })
+        with self.assertRaisesRegex(AuditError, 'clock moved backwards'):
+            device_notification_window(11, 10)
 
     def test_onboarding_permission_is_scoped_to_android_user_zero(self):
         output = ("  User 0: installed=true\n"

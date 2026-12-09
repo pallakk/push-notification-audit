@@ -15,7 +15,7 @@ from .device import AuditError, Device, ROOT
 from .device_lock import device_run_lock
 from .events import Events, utc, read_events
 from .fingerprint import fingerprint_installed_apks
-from .listener import Listener, listener_active_at
+from .listener import Listener, device_notification_window, listener_active_at
 from .findings import marker_hits, ALERT_FIELDS
 
 PACKAGE = "com.sfgg.pushtest"
@@ -248,15 +248,7 @@ def _collect(args, run_id):
 
         device_end = int(device.shell("date +%s"))
 
-        if device_end < device_start:
-            raise ValueError("Device clock moved backwards")
-
-        run["device_notification_window"] = {
-            "start_epoch_inclusive": device_start,
-            "end_epoch_exclusive": device_end + 1,
-            "resolution_seconds": 1,
-            "clock_source": "android_device_utc"
-        }
+        run["device_notification_window"] = device_notification_window(device_start, device_end)
 
         run["observation_finished_at"] = utc()
 

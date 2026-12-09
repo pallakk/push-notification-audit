@@ -13,6 +13,18 @@ COMPONENT = APP + '/.AuditNotificationListener'
 HEARTBEAT_GRACE_SECONDS = 8
 
 
+def device_notification_window(start, end):
+    """Describe the device UTC seconds sampled at the observation boundaries."""
+    if end < start:
+        raise AuditError("Device clock moved backwards during observation")
+    return {
+        "start_epoch_inclusive": start,
+        "end_epoch_exclusive": end + 1,
+        "resolution_seconds": 1,
+        "clock_source": "android_device_utc",
+    }
+
+
 def listener_active_at(rows, device_epoch):
     """Require a recent ready/heartbeat event after any reported disconnect."""
     for row in reversed(rows):
