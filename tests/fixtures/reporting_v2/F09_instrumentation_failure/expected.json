@@ -1,0 +1,7 @@
+{
+  "fixture_origin": "generated_test_data",
+  "expected_verdict": "Inconclusive",
+  "expected_quality": "inconclusive",
+  "expected_confirmed_fields": [],
+  "expected_potential_fields": []
+}

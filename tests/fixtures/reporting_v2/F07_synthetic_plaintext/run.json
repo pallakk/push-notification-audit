@@ -1,0 +1,75 @@
+{
+  "schema_version": 3,
+  "delivery_mode": "synthetic",
+  "marker": "My dragon ate my homework. [AUDIT-BODY-9C469E05EB8C8959]",
+  "planted_value": "My dragon ate my homework. [AUDIT-BODY-9C469E05EB8C8959]",
+  "planted_values": {
+    "message_body": {
+      "value": "My dragon ate my homework. [AUDIT-BODY-9C469E05EB8C8959]",
+      "category": "content",
+      "placement_status": "planned"
+    },
+    "sender": {
+      "value": "Captain Pancakes [AUDIT-META-CE91B614B325F241]",
+      "category": "metadata",
+      "placement_status": "planned"
+    }
+  },
+  "trigger": {
+    "status": "pending",
+    "confirmed_at": null,
+    "method": null,
+    "message_id": null
+  },
+  "run_id": "20261201T130000Z_390a282043",
+  "package": "com.sfgg.pushtest",
+  "scenario": "F07_synthetic_plaintext",
+  "fixture_origin": "generated_test_data",
+  "device": "emulator-5556",
+  "mode": "manual",
+  "started_at": "2026-12-01T13:00:00Z",
+  "observation_started_at": "2026-12-01T13:00:10Z",
+  "finished_at": "2026-12-01T13:01:11Z",
+  "observe_seconds": 60,
+  "environment": {
+    "android_api": 34,
+    "abi": "x86_64",
+    "frida_version": "17.24.3",
+    "app_version": "1.0-fixture",
+    "base_apk_sha256": "669f47781a10d9b03fbb26fa83a5eab7320529c49cf32dfadff4e857617c6ece",
+    "apk_set_sha256": "2873ecf90d808ab97dc2afa8a07cdc08fbd5d75dd743b52694b375c3ba136411"
+  },
+  "app_state": "unknown",
+  "app_state_verified": false,
+  "device_clock_offset_seconds": 0,
+  "errors": [],
+  "limitations": [
+    "Generated development data; not empirical evidence."
+  ],
+  "status": "synthetic_observed",
+  "synthetic_variant": "plaintext",
+  "synthetic_message_id": "synthetic-9a9d856dbab41302f94d5cfbe17c78a5",
+  "synthetic_agent_loaded": true,
+  "listener_ready": true,
+  "observation_finished_at": "2026-12-01T13:01:10Z",
+  "device_notification_window": {
+    "clock_source": "android_device_utc",
+    "resolution_seconds": 1,
+    "start_epoch_inclusive": 1796130010,
+    "end_epoch_exclusive": 1796130071
+  },
+  "static_guidance": {
+    "selected_fields": {
+      "message_body": "text",
+      "sender": "sender"
+    },
+    "base_apk_sha256": "669f47781a10d9b03fbb26fa83a5eab7320529c49cf32dfadff4e857617c6ece",
+    "candidate_keys": [
+      "text",
+      "sender",
+      "ciphertext",
+      "nonce",
+      "msg_id"
+    ]
+  }
+}

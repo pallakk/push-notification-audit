@@ -1,0 +1,50 @@
+{
+  "schema_version": 3,
+  "delivery_mode": "live",
+  "marker": "My dragon ate my homework. [AUDIT-BODY-79A9DE7EA755CD21]",
+  "planted_value": "My dragon ate my homework. [AUDIT-BODY-79A9DE7EA755CD21]",
+  "planted_values": {
+    "message_body": {
+      "value": "My dragon ate my homework. [AUDIT-BODY-79A9DE7EA755CD21]",
+      "category": "content",
+      "placement_status": "planned"
+    },
+    "sender": {
+      "value": "Captain Pancakes [AUDIT-META-3085BE1EDAC3AE7C]",
+      "category": "metadata",
+      "placement_status": "planned"
+    }
+  },
+  "trigger": {
+    "status": "pending",
+    "confirmed_at": null,
+    "method": null,
+    "message_id": null
+  },
+  "run_id": "20261201T130000Z_06d8d60c1c",
+  "package": "com.sfgg.pushtest",
+  "scenario": "F06_controlled_id_only",
+  "fixture_origin": "generated_test_data",
+  "device": "emulator-5556",
+  "mode": "manual",
+  "started_at": "2026-12-01T13:00:00Z",
+  "observation_started_at": "2026-12-01T13:00:10Z",
+  "finished_at": "2026-12-01T13:01:11Z",
+  "observe_seconds": 60,
+  "environment": {
+    "android_api": 34,
+    "abi": "x86_64",
+    "frida_version": "17.24.3",
+    "app_version": "1.0-fixture"
+  },
+  "app_state": "unknown",
+  "app_state_verified": false,
+  "device_clock_offset_seconds": 0,
+  "errors": [],
+  "limitations": [
+    "Generated development data; not empirical evidence."
+  ],
+  "status": "fcm_observed",
+  "coverage_gap": false,
+  "both_collectors_ready": true
+}

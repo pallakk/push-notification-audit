@@ -1,0 +1,6 @@
+{
+  "fixture_origin": "generated_test_data",
+  "expected_verdict": "Confirmed exposure",
+  "expected_quality": "partial",
+  "expected_verified_metadata_count": 0
+}

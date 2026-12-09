@@ -1,0 +1,9 @@
+{
+  "fixture_origin": "generated_test_data",
+  "expected_verdict": "Potential exposure",
+  "expected_quality": "complete_within_scope",
+  "expected_confirmed_fields": [],
+  "expected_potential_fields": [
+    "sender"
+  ]
+}

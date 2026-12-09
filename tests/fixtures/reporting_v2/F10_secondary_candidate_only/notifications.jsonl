@@ -1,0 +1,2 @@
+{"run_id": "20261201T120000Z_654b6d4d89", "package": "com.discord", "event": "listener_ready", "timestamp": "2026-12-01T12:00:04Z"}
+{"run_id": "20261201T120000Z_654b6d4d89", "package": "com.discord", "event": "notification_posted", "timestamp": "2026-12-01T12:00:22Z", "title": "Captain Pancakes", "text": "The purple penguin stole my pancakes. [AUDIT-BODY-5F6BD8AC15920365]", "bigText": "The purple penguin stole my pancakes. [AUDIT-BODY-5F6BD8AC15920365]", "notification_key": "fixture-notification-F10"}

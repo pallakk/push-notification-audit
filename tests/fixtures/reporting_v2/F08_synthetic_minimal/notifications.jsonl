@@ -1,0 +1,2 @@
+{"run_id": "20261201T130000Z_ff238ab5a7", "package": "com.sfgg.pushtest", "event": "listener_ready", "timestamp": "2026-12-01T13:00:04Z"}
+{"run_id": "20261201T130000Z_ff238ab5a7", "package": "com.sfgg.pushtest", "event": "notification_posted", "timestamp": "2026-12-01T13:00:18Z", "notification_key": "fixture-notification-F08_synthetic_minimal", "title": "Captain Pancakes [AUDIT-META-6019EC074A4089F7]", "text": "Open the application"}

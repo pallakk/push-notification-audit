@@ -1,0 +1,2 @@
+{"run_id": "20261201T130000Z_e0d8602c0f", "package": "com.sfgg.pushtest", "event": "listener_ready", "timestamp": "2026-12-01T13:00:04Z"}
+{"run_id": "20261201T130000Z_e0d8602c0f", "package": "com.sfgg.pushtest", "event": "notification_posted", "timestamp": "2026-12-01T13:00:22Z", "notification_key": "fixture-notification-F05_controlled_encrypted", "title": "Captain Pancakes [AUDIT-META-769B0DCA76AD3195]", "text": "My dragon ate my homework. [AUDIT-BODY-A6499EC005CC755E]"}

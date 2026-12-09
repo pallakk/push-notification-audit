@@ -1,0 +1,62 @@
+{
+  "schema_version": 3,
+  "delivery_mode": "live",
+  "marker": "The purple penguin stole my pancakes. [AUDIT-BODY-46409F991CE02C71]",
+  "planted_value": "The purple penguin stole my pancakes. [AUDIT-BODY-46409F991CE02C71]",
+  "planted_values": {
+    "message_body": {
+      "value": "The purple penguin stole my pancakes. [AUDIT-BODY-46409F991CE02C71]",
+      "category": "content",
+      "placement_status": "planned"
+    }
+  },
+  "trigger": {
+    "status": "pending",
+    "confirmed_at": null,
+    "method": null,
+    "message_id": null
+  },
+  "run_id": "20261201T120000Z_1779fe009c",
+  "package": "com.discord",
+  "scenario": "discord_foreground",
+  "mode": "manual",
+  "device": "emulator-5556",
+  "fixture_origin": "generated_test_data",
+  "started_at": "2026-12-01T12:00:00Z",
+  "observation_started_at": "2026-12-01T12:00:10Z",
+  "finished_at": "2026-12-01T12:01:11Z",
+  "observe_seconds": 60,
+  "status": "fcm_observed",
+  "errors": [],
+  "coverage_gap": false,
+  "both_collectors_ready": true,
+  "app_state": "foreground",
+  "app_state_requested": "foreground",
+  "app_state_verified": true,
+  "app_state_method": "sampled_top_resumed_activity_and_pid",
+  "app_state_sample_count": 2,
+  "app_state_samples": [
+    {
+      "timestamp": "2026-12-01T12:00:10Z",
+      "state": "foreground",
+      "pid": 12345
+    },
+    {
+      "timestamp": "2026-12-01T12:01:10Z",
+      "state": "foreground",
+      "pid": 12345
+    }
+  ],
+  "device_clock_offset_seconds": 0,
+  "environment": {
+    "android_api": 34,
+    "abi": "x86_64",
+    "app_version": "351.11 Stable",
+    "frida_version": "17.24.3",
+    "base_apk_sha256": "a3e82f1082f8f26c84ae38c357a391b34926b0cb4389a3906171431fb6126e23",
+    "apk_set_sha256": "cbefa1fd9ba5a00c86b9a93ea331f2bc63bf705d07ac97d704a16637dcbe63c1"
+  },
+  "limitations": [
+    "Generated development fixture; not empirical evidence."
+  ]
+}
