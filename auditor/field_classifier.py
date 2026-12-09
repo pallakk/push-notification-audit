@@ -51,6 +51,10 @@ def suggest(field_path, value):
     key = _key_text(field_path)
     if INFRASTRUCTURE.search(key):
         return "Delivery infrastructure", "infrastructure", "field_name"
+    # Flags, types, counts and versions describe a field rather than hold
+    # sensitive content, even when their name contains "message".
+    if re.search(r"_(flags?|type|count|version|priority|sound)$", key, re.I):
+        return "Unknown", "unknown", None
     for pattern, meaning, category in NAME_RULES:
         if re.search(pattern, key, re.I):
             return meaning, category, "field_name"

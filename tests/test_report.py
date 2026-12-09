@@ -22,7 +22,8 @@ EXPECTED = {
     "fixture_malformed_evidence": ("Confirmed exposure", "partial"),
 }
 
-OUTPUTS = {"audit_summary.json", "audit_summary.md", "audit_report.html", "evidence_check.json"}
+OUTPUTS = {"audit_summary.json", "audit_summary.md", "audit_report.html", "evidence_check.json",
+           "report.html", "findings.json"}
 
 
 def digests(folder):
