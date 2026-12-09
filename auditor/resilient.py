@@ -16,6 +16,7 @@ class Collector:
         self.hook_timeout = hook_timeout
         self.stop = threading.Event()
         self.ready = threading.Event()
+        self.hook_pid = None
         self.thread = None
 
     def start(self):
@@ -65,6 +66,8 @@ class Collector:
                     if message.startswith(PREFIX):
                         try:
                             payload = json.loads(message[len(PREFIX):])
+                            if not isinstance(payload, dict):
+                                raise ValueError("SDK payload must be an object")
                             # Scan decoded fields, not JSON escaping.
                             def contains(value):
                                 if isinstance(value, str): return self.marker in value
@@ -138,8 +141,9 @@ class Collector:
                             pid=pid
                         )
 
-                    elif 'hook installed' in message:
+                    elif 'hook installed' in message and not (detached.is_set() or hook_failed.is_set()):
                         self.events.emit('hook_ready', pid=pid)
+                        self.hook_pid = pid
                         self.ready.set()
                         print(f'[FRIDA] Hook ready (PID {pid})', flush=True)
                     elif '[FRIDA SDK ERROR]' in message:
@@ -172,6 +176,7 @@ class Collector:
                     gap(e)
             finally:
                 self.ready.clear()
+                self.hook_pid = None
                 if script:
                     try: script.unload()
                     except Exception: pass

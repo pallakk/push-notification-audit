@@ -4,11 +4,32 @@ import json
 import shlex
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 from .device import Device, AuditError, validate_package
 
 APP = 'com.sfgg.notificationaudit'
 COMPONENT = APP + '/.AuditNotificationListener'
+HEARTBEAT_GRACE_SECONDS = 8
+
+
+def listener_active_at(rows, device_epoch):
+    """Require a recent ready/heartbeat event after any reported disconnect."""
+    for row in reversed(rows):
+        event = row.get("event")
+        if event == "listener_disconnected":
+            return False
+        if event in ("listener_ready", "listener_heartbeat"):
+            try:
+                timestamp = datetime.fromisoformat(row["timestamp"])
+                if timestamp.tzinfo is None:
+                    return False
+                age = device_epoch - timestamp.timestamp()
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return False
+            # adb date +%s reports whole seconds, unlike the listener's UTC clock.
+            return -1 <= age <= HEARTBEAT_GRACE_SECONDS
+    return False
 
 class Listener:
     def __init__(self, device, run_id, package):

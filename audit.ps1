@@ -28,6 +28,8 @@
 
     [switch]$NoAutoSetup,
 
+    [switch]$Headless,
+
     [switch]$InstallPrerequisites
 )
 
@@ -54,14 +56,18 @@ $Arguments = @(
     "-m", "auditor.audit",
     "--mode", $Mode,
     "--name", $Name,
-    "--device", "emulator-$Port",
     "--variant", $Variant,
     "--state", $State
 )
 
 if ($Apk) {
+    $ApkPath = (Resolve-Path -LiteralPath $Apk).Path
+    if (-not (Test-Path -LiteralPath $ApkPath -PathType Leaf) -or
+        [IO.Path]::GetExtension($ApkPath) -ne ".apk") {
+        throw "Provide an existing single .apk file."
+    }
     $Arguments += @(
-        "--apk", (Resolve-Path $Apk).Path
+        "--apk", $ApkPath
     )
 } else {
     $Arguments += @("--package", $Package)
@@ -91,6 +97,63 @@ $NeedsDevice = ($Mode -ne "static" -or -not $Apk)
 
 if ($NeedsDevice) {
 
+    if (Test-Path $Python) {
+        Push-Location $Repo
+        try {
+            $HostStatus = (& $Python -m auditor.host_readiness --runtime-files) | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or -not $HostStatus) {
+                throw "Could not assess the audit Python environment."
+            }
+            $RepairPython = $HostStatus.python_dependencies.status -ne "ready"
+            $RepairBundle = (
+                ($Mode -ne "static" -and $HostStatus.firebase_bundle.status -ne "present") -or
+                ($Mode -eq "synthetic" -and $HostStatus.synthetic_bundle.status -ne "present")
+            )
+            if ($RepairPython -or $RepairBundle) {
+                if ($NoAutoSetup) {
+                    throw "Host dependencies or Frida bundle need attention. Run the host-readiness check for details."
+                }
+                if ($RepairPython) {
+                    & "$Repo\scripts\bootstrap_host.ps1" -PythonExe $Python -PythonDependenciesOnly
+                }
+                if ($RepairBundle) {
+                    & "$Repo\scripts\bootstrap_host.ps1" -PythonExe $Python -AgentBundlesOnly
+                }
+                $HostStatus = (& $Python -m auditor.host_readiness --runtime-files) | ConvertFrom-Json
+                if (
+                    $LASTEXITCODE -ne 0 -or $HostStatus.python_dependencies.status -ne "ready" -or
+                    ($Mode -ne "static" -and $HostStatus.firebase_bundle.status -ne "present") -or
+                    ($Mode -eq "synthetic" -and $HostStatus.synthetic_bundle.status -ne "present")
+                ) {
+                    throw "Required host dependencies or Frida bundle remain unavailable."
+                }
+            }
+        } finally {
+            Pop-Location
+        }
+    }
+
+    if ($Apk -and (Test-Path $Python)) {
+        $PreflightArgs = @("-m", "auditor.apk_preflight", $ApkPath)
+        $ManagedManifest = Join-Path $Repo "tools\avds\$Name.avd\audit-environment.json"
+        if (Test-Path $ManagedManifest) {
+            $Managed = Get-Content -LiteralPath $ManagedManifest -Raw | ConvertFrom-Json
+            $PreflightArgs += @("--api", "$($Managed.android_api)")
+        }
+        if ($Mode -eq "synthetic") {
+            $PreflightArgs += "--synthetic"
+        }
+        Push-Location $Repo
+        try {
+            & $Python @PreflightArgs
+            if ($LASTEXITCODE -ne 0) {
+                throw "APK preflight failed. Review the diagnostic above."
+            }
+        } finally {
+            Pop-Location
+        }
+    }
+
     if (-not $SdkRoot) {
 
         $Manifest = Join-Path $Repo `
@@ -118,6 +181,18 @@ if ($NeedsDevice) {
 
     $Adb = Join-Path $SdkRoot "platform-tools\adb.exe"
 
+    if (-not $PSBoundParameters.ContainsKey("Port") -and (Test-Path $Python) -and (Test-Path $Adb)) {
+        Push-Location $Repo
+        try {
+            $Selection = & $Python -m auditor.environment --sdk-root $SdkRoot --select-port $Name
+            if ($LASTEXITCODE -ne 0) {
+                throw "Automatic emulator selection failed. Review the discovery diagnostics."
+            }
+            $Port = [int]$Selection
+        } finally {
+            Pop-Location
+        }
+    }
     $Serial = "emulator-$Port"
 
     $Lock = Join-Path $Repo "runs\$Serial.lock"
@@ -140,58 +215,42 @@ if ($NeedsDevice) {
 
     if (
         (Test-Path $Python) -and
-        (Test-Path $Adb) -and
-        $Existing -and
-        $Existing.setup_status -eq "ready" -and
-        $Existing.device_serial -eq $Serial
+        (Test-Path $Adb)
     ) {
 
         Push-Location $Repo
 
         try {
 
-            $Probe = @"
-import sys
-try:
-    import frida
-    from auditor.device import Device, SERVER
-    from auditor.provision_frida import verify_device
-
-    device = Device(sys.argv[1], sys.argv[2])
-    verify_device(device, sys.argv[3])
-
-    if not device.shell("pidof frida-server", check=False):
-        raise RuntimeError("Frida server is not running")
-
-    if device.shell(SERVER + " --version") != frida.__version__:
-        raise RuntimeError("Frida version mismatch")
-
-    frida.get_device(device.serial, timeout=10).enumerate_processes()
-
-    enabled = device.shell(
-        "settings --user 0 get secure enabled_notification_listeners"
-    ).split(":")
-
-    app = "com.sfgg.notificationaudit"
-
-    if not any(x in enabled for x in (
-        app + "/.AuditNotificationListener",
-        app + "/" + app + ".AuditNotificationListener"
-    )):
-        raise RuntimeError("Notification listener permission missing")
-
-    device.shell("run-as " + app + " id")
-
-    print("[PASS] Existing research environment verified")
-
-except Exception as exc:
-    print("[SETUP REQUIRED]", exc)
-    sys.exit(1)
-"@
-
-            $Probe | & $Python - $Serial $Adb $Name
-
-            $EnvironmentReady = ($LASTEXITCODE -eq 0)
+            $ReadinessArgs = @(
+                "-m", "auditor.device_readiness",
+                "--device", $Serial, "--name", $Name, "--adb", $Adb
+            )
+            if (-not $NoAutoSetup) {
+                $ReadinessArgs += "--repair"
+            }
+            & $Python @ReadinessArgs
+            $ReadinessStatus = $LASTEXITCODE
+            $ManagedManifest = Join-Path $Repo "tools\avds\$Name.avd\audit-environment.json"
+            if (
+                $ReadinessStatus -eq 2 -and -not $NoAutoSetup -and
+                (Test-Path $ManagedManifest) -and
+                (Test-Path (Join-Path $SdkRoot "emulator\emulator.exe"))
+            ) {
+                . "$Repo\scripts\device_lock.ps1"
+                $DeviceLock = Enter-AuditDeviceLock -Repo $Repo -Serial $Serial
+                try {
+                    & "$Repo\scripts\start_avd.ps1" -Name $Name -Port $Port -SdkRoot $SdkRoot -Headless:$Headless
+                } finally {
+                    Exit-AuditDeviceLock $DeviceLock
+                }
+                & $Python @ReadinessArgs
+                $ReadinessStatus = $LASTEXITCODE
+            }
+            $EnvironmentReady = ($ReadinessStatus -eq 0)
+            if ($ReadinessStatus -notin @(0, 2) -and -not $NoAutoSetup) {
+                throw "Selected emulator needs attention. Review the readiness diagnostics before running setup.ps1."
+            }
 
         } finally {
             Pop-Location
@@ -210,6 +269,7 @@ except Exception as exc:
             Name = $Name
             Port = $Port
             SdkRoot = $SdkRoot
+            Headless = [bool]$Headless
             InstallPrerequisites = [bool]$InstallPrerequisites
         }
 
@@ -221,6 +281,10 @@ except Exception as exc:
             $Options["StorageGB"] = [int]$Existing.storage_gb
             $Options["Profile"] = $Existing.device_profile
         }
+        if ($Apk) {
+            $Options["PreflightApk"] = $ApkPath
+            $Options["Synthetic"] = ($Mode -eq "synthetic")
+        }
 
         & "$Repo\setup.ps1" @Options
 
@@ -229,7 +293,7 @@ except Exception as exc:
         }
     }
 
-    $Arguments += @("--adb", $Adb)
+    $Arguments += @("--device", $Serial, "--adb", $Adb)
 }
 
 if (-not (Test-Path $Python)) {

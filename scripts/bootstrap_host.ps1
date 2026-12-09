@@ -1,12 +1,20 @@
 ﻿param(
     [string]$PythonExe = "",
 
-    [string]$VenvRoot = ""
+    [string]$VenvRoot = "",
+
+    [switch]$PythonDependenciesOnly,
+
+    [switch]$AgentBundlesOnly
 )
 
 $ErrorActionPreference = "Stop"
 
 $Repo = Split-Path $PSScriptRoot -Parent
+
+if ($PythonDependenciesOnly -and $AgentBundlesOnly) {
+    throw "Select at most one host repair scope."
+}
 
 # Locate a compatible Python installation.
 
@@ -81,24 +89,30 @@ if (-not (Test-Path $VenvPython)) {
 
 Test-PythonVersion $VenvPython
 
-# Install Python requirements.
+if (-not $AgentBundlesOnly) {
+    # Install Python requirements.
 
-Write-Host "`n[INSTALL] Python dependencies"
+    Write-Host "`n[INSTALL] Python dependencies"
 
-& $VenvPython -m pip install `
-    -r "$Repo\requirements.txt"
+    & $VenvPython -m pip install `
+        -r "$Repo\requirements.txt"
 
-if ($LASTEXITCODE -ne 0) {
-    throw "Python dependency installation failed."
+    if ($LASTEXITCODE -ne 0) {
+        throw "Python dependency installation failed."
+    }
+
+    & $VenvPython -m pip check
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Python dependency consistency check failed."
+    }
+
+    Write-Host "[PASS] Python dependencies"
 }
 
-& $VenvPython -m pip check
-
-if ($LASTEXITCODE -ne 0) {
-    throw "Python dependency consistency check failed."
+if ($PythonDependenciesOnly) {
+    return
 }
-
-Write-Host "[PASS] Python dependencies"
 
 # Locate Node and npm.
 
@@ -141,12 +155,14 @@ try {
         }
     }
 
-    Write-Host "`n=== Automated tests ==="
+    if (-not $AgentBundlesOnly) {
+        Write-Host "`n=== Automated tests ==="
 
-    & $VenvPython -m unittest discover -s tests -q
+        & $VenvPython -m unittest discover -s tests -q
 
-    if ($LASTEXITCODE -ne 0) {
-        throw "Automated tests failed."
+        if ($LASTEXITCODE -ne 0) {
+            throw "Automated tests failed."
+        }
     }
 
 } finally {

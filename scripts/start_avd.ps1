@@ -57,11 +57,13 @@ if ($Config.avd_name -ne $Name) {
     throw "AVD manifest identity mismatch."
 }
 
-function Invoke-AdbBounded {
+function Invoke-BoundedTool {
     param(
         [string[]]$Arguments,
         [int]$TimeoutSeconds = 15,
-        [switch]$AllowFailure
+        [switch]$AllowFailure,
+
+        [string]$Executable = $Adb
     )
 
     $Process = New-Object System.Diagnostics.Process
@@ -73,7 +75,7 @@ function Invoke-AdbBounded {
             }
         }
 
-        $Process.StartInfo.FileName = $Adb
+        $Process.StartInfo.FileName = $Executable
 
         $Process.StartInfo.Arguments = (
             ($Arguments | ForEach-Object {
@@ -126,10 +128,16 @@ function Invoke-AdbBounded {
     }
 }
 
+function Invoke-AdbBounded {
+    param([string[]]$Arguments, [int]$TimeoutSeconds = 15)
+
+    Invoke-BoundedTool -Arguments $Arguments -TimeoutSeconds $TimeoutSeconds
+}
+
 function Invoke-AdbProbe {
     param([string[]]$Arguments)
 
-    Invoke-AdbBounded -Arguments $Arguments -AllowFailure
+    Invoke-BoundedTool -Arguments $Arguments -AllowFailure
 }
 
 function Get-AvdName {
@@ -141,13 +149,10 @@ function Get-AvdName {
         )
     )
 
-    return (
-        $Output |
-        Where-Object {
-            $_ -and $_ -ne "OK"
-        } |
-        Select-Object -First 1
-    )
+    if ($Output.Count -eq 2 -and $Output[1] -eq "OK") {
+        return $Output[0]
+    }
+
 }
 
 Write-Host "[CONFIG] AVD: $Name"
@@ -216,6 +221,11 @@ if ($Running -contains $Serial) {
 
     if ($Occupied.Count -gt 0) {
         throw "Requested emulator ports are occupied."
+    }
+
+    $Acceleration = @(Invoke-BoundedTool -Executable $Emulator -Arguments @("-accel-check"))
+    if (($Acceleration -join "`n") -notmatch '(?m)^accel:\s*0\s*$') {
+        throw "Hardware acceleration is unavailable. Run the host-readiness check for diagnostics."
     }
 
     $Logs = Join-Path $Repo "tools\bootstrap\logs"
@@ -303,10 +313,14 @@ if ("$Abi".Trim() -ne $Config.abi) {
 Write-Host "[PASS] Android API: $Api"
 Write-Host "[PASS] Architecture: $Abi"
 
-# Root only the verified research emulator.
-
-if ((Get-AvdName $Serial) -ne $Name) {
-    throw "AVD identity changed."
+# An AVD name can be duplicated in an external AVD registry.
+$ActualPath = @(Invoke-AdbBounded -Arguments @("-s", $Serial, "emu", "avd", "path"))
+if (
+    (Get-AvdName $Serial) -ne $Name -or
+    $ActualPath.Count -ne 2 -or $ActualPath[1] -ne "OK" -or
+    [IO.Path]::GetFullPath($ActualPath[0]) -ne [IO.Path]::GetFullPath($AvdPath)
+) {
+    throw "Selected emulator is not running from the managed AVD directory."
 }
 
 Invoke-AdbBounded -Arguments @(

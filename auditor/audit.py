@@ -14,6 +14,8 @@ from types import SimpleNamespace
 from analyzer import analyze
 from matcher import match_run
 from auditor.device import Device, AuditError, ROOT, validate_package
+from auditor.apk_preflight import check_compatibility, inspect_apk
+from auditor.onboarding import onboard
 from auditor.fingerprint import (
     fingerprint_installed_apks,
     parse_apk_paths
@@ -95,6 +97,12 @@ def _audit(args, run_id):
 
         device = Device(args.device, args.adb)
         verify_device(device, args.name)
+        if args.apk is not None:
+            check_compatibility(
+                inspect_apk(args.apk),
+                api=int(device.shell("getprop ro.build.version.sdk")),
+                abis=device.shell("getprop ro.product.cpu.abilist").split(","),
+            )
 
 
     if args.apk is not None:
@@ -228,12 +236,9 @@ def _audit(args, run_id):
 
     print("[PASS] Static/installed APK identity verified")
 
-    print("[INFO] Complete any app login and required permissions.")
-    print("[INFO] Use only authorized test accounts and test data.")
-
+    onboarding_limitation = None
     if not args.ready:
-        device.launch(package)
-        input("Press Enter when the application is ready: ")
+        onboarding_limitation = onboard(device, package)
         verify_device(device, args.name)
 
     if args.mode == "live":
@@ -269,7 +274,8 @@ def _audit(args, run_id):
             adb=args.adb,
             server=None,
             start_server=False,
-            maestro=args.maestro
+            maestro=args.maestro,
+            onboarding_limitation=onboarding_limitation,
         )
 
         status = execute(
@@ -285,7 +291,8 @@ def _audit(args, run_id):
             start_server=False,
             static=static_path,
             variant=args.variant,
-            observe_seconds=args.observe_seconds
+            observe_seconds=args.observe_seconds,
+            onboarding_limitation=onboarding_limitation,
         )
 
         status = (

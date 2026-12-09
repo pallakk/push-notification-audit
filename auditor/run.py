@@ -11,7 +11,7 @@ from pathlib import Path
 from .device import Device, AuditError, ROOT, validate_package
 from .events import Events, utc, read_events
 from .device_lock import device_run_lock
-from .listener import Listener
+from .listener import Listener, listener_active_at
 from .resilient import Collector
 from .fingerprint import fingerprint_installed_apks
 from .app_state import (
@@ -149,6 +149,8 @@ def _execute(args, run_id):
             'mode': 'maestro' if cfg.get('maestro_flow') else 'manual', 'observe_seconds': cfg['observe_seconds'],
             'limitations': ['Main-process SDK hook only; startup and reconnection gaps possible.', 'Notification posting does not establish FCM origin.', 'Marker absence is not proof of privacy or encryption.']}
     meta.update(evidence_plan)
+    if limitation := getattr(args, "onboarding_limitation", None):
+        meta["limitations"].append(limitation)
     meta.update({
         'app_state_requested': cfg['app_state'],
         'app_state': 'unknown',
@@ -221,12 +223,18 @@ def _execute(args, run_id):
             flush=True
         )
 
-        if not collector.ready.is_set():
+        listener_rows = listener.read()
+        pid = device.pid(cfg["package"])
+        if not collector.ready.is_set() or pid is None or pid != collector.hook_pid:
             raise AuditError(
                 'Collector lost readiness during state preparation'
             )
-
-        observation_start = device_epoch(device)
+        start = device_epoch(device)
+        if not listener_active_at(listener_rows, start):
+            raise AuditError("Notification listener lost readiness before observation")
+        if not collector.ready.is_set():
+            raise AuditError("FCM hook detached before observation")
+        observation_start = start
         meta['observation_started_at'] = utc()
         meta['status'] = 'observing'
         save_meta()
@@ -310,6 +318,12 @@ def _execute(args, run_id):
 
         meta['finished_at'] = utc()
         save_meta()
+        if 'fcm_payloads' in meta:
+            print(
+                f"[COUNTS] Primary FCM payloads: {meta['fcm_payloads']} | "
+                f"Notification posts: {meta['notifications_posted']}",
+                flush=True,
+            )
         print(f'[RESULT] {meta["status"]}\n[RESULT] {out / "run.json"}', flush=True)
     return 130 if interrupted else (1 if meta['status'] in ('failed','partial_coverage') else 0)
 

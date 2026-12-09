@@ -16,7 +16,14 @@ class AuditError(RuntimeError):
     pass
 
 def find_adb(explicit=None):
-    candidates = [explicit, shutil.which('adb')]
+    if explicit:
+        if Path(explicit).is_file():
+            return str(explicit)
+        resolved = shutil.which(explicit)
+        if resolved:
+            return resolved
+        raise AuditError('Explicit ADB executable not found; verify the --adb path.')
+    candidates = [shutil.which('adb')]
     for key in ('ANDROID_HOME', 'ANDROID_SDK_ROOT', 'LOCALAPPDATA'):
         value = os.environ.get(key)
         if value:

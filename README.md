@@ -232,6 +232,28 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1 -InstallPrerequisites
 
 This does everything in one go: installs Python, Node and Java if missing, installs the Android SDK, creates a rooted Pixel 5 emulator (Android 14, API 34), downloads and checks the matching frida-server, and builds, installs and turns on the notification listener app. It ends with `[PASS] ENVIRONMENT READY`. Run `.\setup.ps1 -Api 30` for an Android 11 emulator instead.
 
+### Check the research environment
+
+After creating the repository Python environment, you can inspect prerequisites and the selected emulator without starting an experiment.
+
+```powershell
+.\.venv\Scripts\python.exe -m auditor.host_readiness --check-pip --check-acceleration
+.\.venv\Scripts\python.exe -m auditor.environment
+.\.venv\Scripts\python.exe -m auditor.device_readiness --device emulator-5556 --name PushPrivacy-Audit
+```
+
+Host status distinguishes files found on disk from tools that responded to a version or capability check. Device status verifies the managed AVD directory, image, Frida connectivity, and listener access. A fresh listener heartbeat is verified during experiment preparation.
+
+By default, `audit.ps1` reuses a uniquely identified running AVD or chooses an available port pair when ADB is installed. Use `-Port` to select a specific port and `-NoAutoSetup` to require an already prepared emulator. On the verified managed AVD, automatic preparation can provision a missing or stopped Frida server and grant listener access. Use `setup.ps1` for initial preparation or to install a missing audit listener. Use `-Headless` on a new launch when no emulator window is needed.
+
+To reuse an installed app and preserve its data:
+
+```powershell
+.\audit.ps1 -Package com.example.app -Mode live
+```
+
+The audit checks a supplied APK's identity and declared SDK requirements before device preparation when the Python environment is available. Supply a single installable APK or use `-Package` for an already installed split package. The audit refuses to replace a different installed build.
+
 ### Synthetic test (our test app only)
 
 Synthetic mode only works on our test app (`com.sfgg.pushtest`). Building it needs the team's private `google-services.json` in `receiver/app/`. Ask Pallak or Disha for it, and never commit it.
@@ -247,7 +269,7 @@ Synthetic mode only works on our test app (`com.sfgg.pushtest`). Building it nee
 .\audit.ps1 -Apk C:\path\to\discord.apk -Mode live -Config scenarios\discord-dm-background.json
 ```
 
-1. The tool installs the app and waits. Log in with a **test account** and press Enter.
+1. The tool installs or reuses the app and waits. Log in with a **test account**, check the app's notifications, and press Enter to confirm readiness. Follow any permission prompts and wait for the terminal's trigger instruction.
 2. It prints a marker (for example `The purple penguin stole my pancakes. [AUDIT-BODY-1234567890ABCDEF]`).
 3. From another device, send a message containing that marker before the indicated observation window ends.
 

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import lzma
+import re
 import shutil
 import time
 import urllib.request
@@ -12,6 +13,7 @@ from pathlib import Path
 import frida
 
 from auditor.device import Device, SERVER, AuditError
+from auditor.environment import parse_avd_identity, parse_console_response
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +29,10 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify_device(device, name):
+def verify_managed_identity(device, name):
+    """Match the running AVD's name and data directory to its manifest."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        raise AuditError("Invalid managed AVD name")
 
     manifest = (
         ROOT / "tools" / "avds" / f"{name}.avd"
@@ -40,17 +45,20 @@ def verify_device(device, name):
     config = json.loads(
         manifest.read_text(encoding="utf-8-sig")
     )
+    if not isinstance(config, dict) or config.get("avd_name") != name:
+        raise AuditError("Invalid managed AVD manifest")
 
-    names = device.text("emu", "avd", "name").splitlines()
-
-    names = [
-        value.strip()
-        for value in names
-        if value.strip() and value.strip() != "OK"
-    ]
-
-    if names != [name] or config["avd_name"] != name:
+    actual_name = parse_avd_identity(device.text("emu", "avd", "name"))
+    if actual_name != name:
         raise AuditError("Unexpected emulator identity")
+    actual_path = parse_console_response(device.text("emu", "avd", "path"))
+    if not actual_path or Path(actual_path).resolve() != manifest.parent.resolve():
+        raise AuditError("Emulator is not running from the repository-managed AVD directory")
+    return config
+
+
+def verify_device(device, name):
+    config = verify_managed_identity(device, name)
 
     if device.shell("getprop sys.boot_completed") != "1":
         raise AuditError("Emulator has not finished booting")
@@ -61,10 +69,10 @@ def verify_device(device, name):
     abi = device.shell("getprop ro.product.cpu.abi")
     api = device.shell("getprop ro.build.version.sdk")
 
-    if abi != config["abi"]:
+    if abi != config.get("abi"):
         raise AuditError("Emulator architecture mismatch")
 
-    if api != str(config["android_api"]):
+    if api != str(config.get("android_api")):
         raise AuditError("Android API mismatch")
 
     return abi

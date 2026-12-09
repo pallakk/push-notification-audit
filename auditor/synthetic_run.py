@@ -11,11 +11,11 @@ from pathlib import Path
 import frida
 
 from .contract import build_evidence_plan
-from .device import Device, ROOT
+from .device import AuditError, Device, ROOT
 from .device_lock import device_run_lock
 from .events import Events, utc, read_events
 from .fingerprint import fingerprint_installed_apks
-from .listener import Listener
+from .listener import Listener, listener_active_at
 from .findings import marker_hits, ALERT_FIELDS
 
 PACKAGE = "com.sfgg.pushtest"
@@ -80,6 +80,8 @@ def _collect(args, run_id):
         "errors": [],
         "observe_seconds": args.observe_seconds
     }
+    if limitation := getattr(args, "onboarding_limitation", None):
+        run["limitations"] = [limitation]
 
     save_json(out / "run.json", run)
 
@@ -97,6 +99,7 @@ def _collect(args, run_id):
     script = None
     listener_started = False
     completed = False
+    interrupted = False
 
     print("[RUN]", out)
 
@@ -178,6 +181,11 @@ def _collect(args, run_id):
         script.load()
 
         run["synthetic_agent_loaded"] = True
+        rows = listener.read()
+        if not listener_active_at(rows, float(device.shell("date +%s"))):
+            raise AuditError("Notification listener lost readiness before synthetic injection")
+        if device.pid(PACKAGE) != pid:
+            raise AuditError("Controlled receiver process changed before synthetic injection")
         run["observation_started_at"] = utc()
         run["status"] = "observing"
 
@@ -256,6 +264,10 @@ def _collect(args, run_id):
 
         completed = True
 
+    except KeyboardInterrupt:
+        interrupted = True
+        print("[RUN] Interrupted; preserving local observations.", flush=True)
+
     except Exception as exc:
         run["errors"].append(
             type(exc).__name__ + ": " + str(exc)
@@ -298,7 +310,7 @@ def _collect(args, run_id):
         run["status"] = (
             "synthetic_observed"
             if completed and not run["errors"]
-            else "incomplete"
+            else "interrupted" if interrupted else "incomplete"
         )
 
         run["finished_at"] = utc()

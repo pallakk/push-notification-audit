@@ -28,7 +28,11 @@
 
     [string]$PythonExe = "",
 
-    [switch]$InstallPrerequisites
+    [switch]$InstallPrerequisites,
+
+    [string]$PreflightApk = "",
+
+    [switch]$Synthetic
 )
 
 $ErrorActionPreference = "Stop"
@@ -55,6 +59,8 @@ $env:ANDROID_HOME = $SdkRoot
 $env:ANDROID_SDK_ROOT = $SdkRoot
 
 $Serial = "emulator-$Port"
+. "$Repo\scripts\device_lock.ps1"
+$DeviceLock = Enter-AuditDeviceLock -Repo $Repo -Serial $Serial
 
 Push-Location $Repo
 
@@ -93,6 +99,17 @@ try {
 
     if (-not (Test-Path $VenvPython)) {
         throw "Repository Python environment missing."
+    }
+
+    if ($PreflightApk) {
+        $PreflightArgs = @("-m", "auditor.apk_preflight", $PreflightApk, "--api", "$Api")
+        if ($Synthetic) {
+            $PreflightArgs += "--synthetic"
+        }
+        & $VenvPython @PreflightArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "APK preflight failed. Review the diagnostic above."
+        }
     }
 
     Write-Host "`n=== 2/6: Android SDK ==="
@@ -190,4 +207,5 @@ try {
 
 } finally {
     Pop-Location
+    Exit-AuditDeviceLock $DeviceLock
 }
