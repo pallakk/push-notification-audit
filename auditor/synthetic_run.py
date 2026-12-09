@@ -10,6 +10,7 @@ from pathlib import Path
 
 import frida
 
+from .app_identity import matching_apk_metadata
 from .contract import build_evidence_plan
 from .device import AuditError, Device, ROOT
 from .device_lock import device_run_lock
@@ -125,6 +126,8 @@ def _collect(args, run_id):
             run["environment"]["base_apk_sha256"]
         ):
             raise ValueError("Static APK fingerprint mismatch")
+
+        run.update(matching_apk_metadata(run, static))
 
         candidates = {
             entry["key"] for entry in static["keys"]
@@ -242,8 +245,13 @@ def _collect(args, run_id):
         print("[PASS] Local handler invocation completed")
 
         deadline = time.monotonic() + args.observe_seconds
+        next_check = time.monotonic()
 
         while time.monotonic() < deadline:
+            if time.monotonic() >= next_check:
+                device.check_observation_connection()
+                listener.export(out / "notifications.jsonl")
+                next_check = time.monotonic() + 5
             time.sleep(0.25)
 
         device_end = int(device.shell("date +%s"))

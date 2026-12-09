@@ -273,6 +273,13 @@ function renderDiag() {
 document.getElementById('payload-q').addEventListener('input', renderPayloads);
 document.getElementById('payload-filter').addEventListener('change', renderPayloads);
 renderPayloads(); renderMatches(); renderNotifications(); renderPairs(); renderTimeline(); renderFields(); renderStatic(); renderEnv(); renderDiag();
+function openRecordLink() {
+  const match = /^#(rec-(fcm|notifications)\.jsonl-\d+)$/.exec(window.location.hash);
+  if (!match || !document.getElementById(match[1])) return;
+  goto(match[2] === 'fcm' ? 'p-payloads' : 'p-notifications', match[1]);
+}
+openRecordLink();
+window.addEventListener('hashchange', openRecordLink);
 })();
 """
 

@@ -6,6 +6,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import unquote
 
 from auditor import report
 from auditor.controls import evaluate_control
@@ -58,6 +59,65 @@ def malicious_copy(tmp):
 
 class ConsistencyTests(unittest.TestCase):
 
+    def test_presentation_reports_cover_fixture_outcomes(self):
+        for folder in sorted(p for p in REPORTING.iterdir() if p.is_dir()):
+            with self.subTest(run=folder.name):
+                share = shareable_model(build_run_model(folder, static_for(folder)))
+                html = render_readable(share)
+                self.assertIn("Generated fixture data (not empirical)", html)
+                self.assertIn(f'<div class=\'label\'>{share["verdict"]}</div>', html)
+                for heading in ("What happened to the information?", "Notification presentation",
+                                "Why does this matter?", "Measurement reliability", "Scope and limitations",
+                                "A planned value shows intent only"):
+                    self.assertNotIn(heading, html)
+                self.assertIn("Log records by file", html)
+                if share["measurement_quality"] == "complete_within_scope":
+                    self.assertNotIn(share["measurement_quality_text"], html)
+                else:
+                    self.assertIn(share["measurement_quality_text"], html)
+                if share["experiment"]["delivery_mode"] == "synthetic":
+                    self.assertEqual(share["experiment"]["synthetic_variant"], match_run(folder)["synthetic_variant"])
+                    self.assertIn("Synthetic injection example", html)
+                    self.assertNotIn("Firebase infrastructure fields are excluded", html)
+
+    def test_verified_metadata_has_exact_record_and_private_artifact_links(self):
+        folder = REPORTING / "F01_discord_background"
+        result = match_run(folder)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "report with spaces"
+            report.generate([folder], [static_for(folder)], out)
+            html = (out / "dynamic_report.html").read_text(encoding="utf-8")
+            share = json.loads((out / "findings.json").read_text(encoding="utf-8"))
+            self.assertEqual(share["correlated_payloads"], result["correlated_payloads"])
+            self.assertEqual(share["exact_cross_source_matches"],
+                             result["instrumentation_coverage"]["exact_cross_source_matches"])
+            self.assertEqual(share["metadata"]["verified_field_semantics"],
+                             {"user_username": "sender_display_name"})
+            message = next(f for g in share["findings"] if g["category"] == "message_metadata"
+                           for f in g["fields"] if f["name"] == "message_id")
+            ref = message["evidence_refs"][0]
+            self.assertEqual(message["verification_artifact"], "metadata_validation.json")
+            record = json.loads((folder / ref["source_file"]).read_text(encoding="utf-8")
+                                .splitlines()[ref["line_number"] - 1])
+            for key in ref["field_path"]:
+                record = record[key]
+            artifact = json.loads((folder / message["verification_artifact"]).read_text(encoding="utf-8"))
+            self.assertEqual(record, artifact["expected_values_private"]["message_id"])
+            self.assertNotIn(record, html)
+            self.assertIn("Sender display name", html)
+            self.assertIn("Verification artifact:", html)
+            self.assertIn("Unverified candidates", html)
+            self.assertIn("Recommended privacy practices", html)
+            self.assertIn("Generated fixture data", (out / "static_report.html").read_text(encoding="utf-8"))
+            links = {href for href in re.findall(r'href=["\']([^"\']+)', html)
+                     if not href.startswith(("#", "https://"))}
+            targets = {(out / unquote(href)).resolve() for href in links}
+            self.assertTrue(all(path.is_file() for path in targets))
+            self.assertLessEqual({(out / "evidence_check.json").resolve(),
+                                  (folder / "fcm.jsonl").resolve(),
+                                  (folder / "metadata_validation.json").resolve()}, targets)
+            self.assertNotIn(str(folder.resolve()), html)
+
     def test_verdict_same_in_model_matcher_html(self):
         for folder in ALL_RUNS:
             with self.subTest(run=folder.name):
@@ -103,8 +163,7 @@ class ShareablePrivacyTests(unittest.TestCase):
             out = Path(tmp) / "out"
             report.generate([folder], [p for p in [static_for(folder)] if p], out)
             return {name: (out / name).read_text(encoding="utf-8")
-                    for name in ("report.html", "findings.json", "audit_summary.json",
-                                 "audit_summary.md", "evidence_check.json")}
+                    for name in ("dynamic_report.html", "findings.json", "evidence_check.json")}
 
     def test_discord_private_values_absent(self):
         texts = self.outputs(REPORTING / "F01_discord_background")
@@ -116,7 +175,7 @@ class ShareablePrivacyTests(unittest.TestCase):
                 with self.subTest(output=name, value=value):
                     self.assertNotIn(value, text)
         # The generated audit marker is a safe experimental value.
-        self.assertIn("AUDIT-BODY-AB981C73D2A479F6", texts["report.html"])
+        self.assertIn("AUDIT-BODY-AB981C73D2A479F6", texts["dynamic_report.html"])
 
     def test_calendar_only_shareable_inputs_shown(self):
         texts = self.outputs(GENERATED / "fixture_calendar_generalized")
@@ -125,7 +184,7 @@ class ShareablePrivacyTests(unittest.TestCase):
                           "insurance card", "Tomorrow at 9:30"):
                 with self.subTest(output=name, value=value):
                     self.assertNotIn(value, text)
-        self.assertIn("Appointment with Dr. Pancakes", texts["report.html"])
+        self.assertIn("Appointment with Dr. Pancakes", texts["dynamic_report.html"])
 
     def test_no_raw_diagnostic_text_in_shareable(self):
         texts = self.outputs(REPORTING / "F09_instrumentation_failure")
@@ -146,6 +205,29 @@ class ShareablePrivacyTests(unittest.TestCase):
 
 
 class PrivateReportTests(unittest.TestCase):
+
+    def test_local_private_explorer_links_to_original_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run = root / "runs" / "test run with spaces"
+            shutil.copytree(REPORTING / "F01_discord_background", run)
+            before = digests(run)
+            out = root / "results" / "unified" / "test report"
+            static = static_for(run)
+            report.write_run_outputs(out, run, build_run_model(run, static), static,
+                                     None, None, private=True, private_dir=run)
+            html = (out / "dynamic_report.html").read_text(encoding="utf-8")
+            links = re.findall(r'href="([^"]+)#rec-(fcm|notifications)\.jsonl-(\d+)"', html)
+            self.assertEqual({kind for _, kind, _ in links}, {"fcm", "notifications"})
+            for href, kind, line in links:
+                self.assertIn("test%20run%20with%20spaces", href)
+                self.assertEqual((out / unquote(href)).resolve(), run / "developer_report.html")
+                self.assertGreaterEqual(len((run / f"{kind}.jsonl").read_text(encoding="utf-8").splitlines()),
+                                        int(line))
+            self.assertNotIn("developer_report.html", {path.name for path in out.iterdir()})
+            self.assertNotIn("manifest_private.json", {path.name for path in out.iterdir()})
+            self.assertNotIn("developer_report.html", (out / "findings.json").read_text(encoding="utf-8"))
+            self.assertEqual({name: digests(run)[name] for name in before}, before)
 
     def test_requires_opt_in(self):
         folder = REPORTING / "F01_discord_background"
@@ -205,7 +287,13 @@ class SecurityTests(unittest.TestCase):
         model = build_run_model(REPORTING / "F01_discord_background",
                                 static_for(REPORTING / "F01_discord_background"))
         for html in (render_readable(shareable_model(model)), render_developer(model)):
-            self.assertIsNone(re.search(r'(src|href|action)\s*=\s*["\']?\s*(https?:)?//', html, re.I))
+            self.assertIsNone(re.search(r'(src|action)\s*=\s*["\']?\s*(https?:)?//', html, re.I))
+            links = re.findall(r'href=["\']((?:https?:)?//[^"\']+)', html, re.I)
+            self.assertLessEqual(set(links), {
+                "https://firebase.google.com/docs/cloud-messaging/encryption",
+                "https://developer.android.com/quality/privacy-and-security",
+                "https://developer.android.com/reference/android/app/Notification",
+            })
             self.assertNotIn("@import", html)
             self.assertIn("Content-Security-Policy", html)
 
@@ -229,8 +317,13 @@ class SecurityTests(unittest.TestCase):
                 page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.on("request", lambda r: None if r.url.startswith("file:") else requests.append(r.url))
-                for name in ("report.html", "developer_report.html"):
+                for name in ("dynamic_report.html", "developer_report.html"):
                     page.goto((out / name).as_uri())
+                    for width in (390, 1280):
+                        page.set_viewport_size({"width": width, "height": 900})
+                        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                    if name == "dynamic_report.html":
+                        self.assertEqual(page.locator("#evidence-files").count(), 1)
                 page.click("text=Payload explorer")
                 shown = page.inner_text("#payload-list")
                 browser.close()

@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from auditor.device import validate_package, AuditError
+from auditor.device import Device, validate_package, AuditError
 from auditor.events import Events, read_events
 from auditor.run import summarize, load_config, heartbeat_problem
 from auditor.listener import device_notification_window, listener_active_at
@@ -13,6 +13,14 @@ F = [{'event':'hook_ready'}]
 N = [{'event':'listener_ready'}]
 
 class DevicePipelineTests(unittest.TestCase):
+    def test_discovers_main_and_named_secondary_app_processes(self):
+        device = Device("emulator-5556")
+        device.shell = lambda *args, **kwargs: (
+            "PID NAME\n100 com.example.app\n101 com.example.app:push\n"
+            "102 com.example.application\n")
+        self.assertEqual(device.pids("com.example.app"), [100, 101])
+        self.assertEqual(device.pid("com.example.app"), 100)
+
     def test_no_events_inconclusive(self):
         self.assertEqual(summarize(F,N,[])['status'],'inconclusive_no_events')
     def test_notification_only_unknown(self):

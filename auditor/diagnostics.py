@@ -21,6 +21,27 @@ CATALOG = {
         "Payload contents at the SDK boundary cannot be established for this run.",
         "Check the Frida server and agent logs, confirm the app process was running, then repeat the run.",
     ),
+    "PRIMARY_HOOK_UNAVAILABLE": (
+        "firebase_sdk_hook", "instrumentation",
+        "No compatible primary Firebase hook",
+        "The agent inspected available Firebase methods but could not install a supported primary SDK or RemoteMessage callback hook.",
+        "Only secondary evidence is available; it cannot confirm FCM delivery or sensitive exposure.",
+        "Review attempted and unavailable hook records in private fcm.jsonl. Check SDK obfuscation and process coverage, then retry with a supported build or device.",
+    ),
+    "EXPLORATORY_ONLY": (
+        "payload_classification", "evaluation",
+        "Exploratory candidates are unverified",
+        "The run captured or sought payloads without controlled experimental values to verify whether any field contains information the researcher entered.",
+        "Heuristic categories are candidates and do not establish sensitive information exposure.",
+        "Use a custom-input experiment with fictional values and a documented entry context if field-level exposure verification is needed.",
+    ),
+    "EXPLORATORY_NO_PAYLOAD": (
+        "firebase_sdk_hook", "observation",
+        "No primary Firebase payload captured",
+        "No supported primary Firebase payload was recorded during this exploratory window.",
+        "This does not show that the app did not send a notification or protected its contents.",
+        "Check the selected trigger, observation window, adaptive hook status, and process coverage; repeat if authorized.",
+    ),
     "LISTENER_UNAVAILABLE": (
         "notification_listener", "instrumentation",
         "Notification listener unavailable",
@@ -261,6 +282,9 @@ PROBLEM_CODES = {
     "coverage gap: a collector was not watching for part of the run": "COVERAGE_GAP",
     "instrumentation failure recorded": "INSTRUMENTATION_FAILURE",
     "instrumentation failure or gap recorded": "INSTRUMENTATION_FAILURE",
+    "no supported primary firebase hook was available": "PRIMARY_HOOK_UNAVAILABLE",
+    "exploratory capture has no experimental values; heuristic labels are unverified candidates": "EXPLORATORY_ONLY",
+    "no primary firebase payload was captured during exploratory observation": "EXPLORATORY_NO_PAYLOAD",
     "unverified payload provenance": "UNVERIFIED_PROVENANCE",
     "acceptance receipt missing": "RECEIPT_PROBLEM",
     "missing acceptance receipt": "RECEIPT_PROBLEM",
@@ -424,9 +448,10 @@ PASSED, FAILED, NOT_RECORDED, NOT_APPLICABLE = (
 )
 
 CHECK_LABELS = {
-    "marker_matched": "Exact experimental value matched",
+    "marker_matched": "Experimental value correlated",
     "apk_identity": "APK identity recorded and consistent",
     "instrumentation_initialized": "Instrumentation initialized",
+    "primary_firebase_hook": "Primary Firebase payload boundary available",
     "listener_initialized": "Notification listener initialized",
     "app_state_verified": "Application state verified",
     "observation_completed": "Observation window completed",
@@ -452,15 +477,21 @@ def measurement_checks(run, result, fcm=(), notifications=(), static=None):
     ]
     checks = {}
 
-    # Marker match.
-    if mode == "synthetic":
+    # Value correlation is distinct from exploratory coverage.
+    experiment_type = run.get("experiment_type", "messaging")
+    if experiment_type == "exploratory":
+        checks["marker_matched"] = NOT_APPLICABLE
+    elif experiment_type == "custom_inputs":
+        checks["marker_matched"] = PASSED if result.get("confirmed_fields") else FAILED
+    elif mode == "synthetic":
         matched = any(r["evidence_role"] == "synthetic_notification" for r in refs)
+        checks["marker_matched"] = PASSED if matched else FAILED
     else:
         matched = any(
             r["evidence_role"] == "primary_sdk_payload"
             and r["match_type"] == "exact_marker" for r in refs
         )
-    checks["marker_matched"] = PASSED if matched else FAILED
+        checks["marker_matched"] = PASSED if matched else FAILED
 
     # APK identity.
     env = run.get("environment") or {}
@@ -484,6 +515,13 @@ def measurement_checks(run, result, fcm=(), notifications=(), static=None):
         checks["instrumentation_initialized"] = (
             PASSED if _events(fcm, "hook_ready") else FAILED
         )
+
+    capabilities = _events(fcm, "instrumentation_capabilities")
+    checks["primary_firebase_hook"] = (
+        NOT_RECORDED if not capabilities else
+        PASSED if any(e.get("primary_hook_available") is True for e in capabilities)
+        else FAILED
+    )
 
     checks["listener_initialized"] = (
         PASSED if _events(notifications, "listener_ready") else FAILED

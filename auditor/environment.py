@@ -472,6 +472,37 @@ def select_managed_port(inventory, name, preferred=5556):
     raise AuditError("No free supported emulator port pair")
 
 
+def choose_managed_avd(inventory, minimum_api=0, requested_api=None, native_abis=()):
+    """Prefer an online compatible repository-managed AVD, without changing its specification."""
+    apis = [api for api in (30, 34)
+            if api >= minimum_api and (requested_api is None or api == requested_api)]
+    if not apis:
+        raise AuditError("No supported managed Android API meets the APK minimum. Review the static report and use an authorized compatible device.")
+    managed = inventory["managed_avds"]
+    online = {device.get("avd_name") for device in inventory["devices"] if device["online"]}
+    observed_abis = {device.get("avd_name"): set(device["abis"])
+                     for device in inventory["devices"] if device.get("abis")}
+    compatible = [avd for avd in managed if avd.get("api") in apis and avd.get("abi") == "x86_64"]
+    eligible = [avd for avd in compatible if (
+        not native_abis or avd["name"] not in observed_abis
+        or observed_abis[avd["name"]].intersection(native_abis)
+    )]
+    if compatible and not eligible:
+        raise AuditError("Existing managed images do not report a compatible ABI. Consider an authorized rooted ARM64 phone.")
+    if eligible:
+        chosen = min(eligible, key=lambda avd: (
+            avd["name"] not in online, avd["name"] != "PushPrivacy-Audit", avd["name"]
+        ))
+        return {"name": chosen["name"], "api": chosen["api"]}
+
+    api = max(apis)
+    occupied = set(inventory["registered_avds"]) | {avd["name"] for avd in managed}
+    for name in ("PushPrivacy-Audit", f"PushPrivacy-Audit-API{api}"):
+        if name not in occupied:
+            return {"name": name, "api": api}
+    raise AuditError("Compatible AVD names are already in use. Choose a new -Name for provisioning.")
+
+
 def main():
 
     parser = argparse.ArgumentParser(
@@ -481,11 +512,34 @@ def main():
     parser.add_argument("--sdk-root")
     parser.add_argument("--adb")
     parser.add_argument("--select-port", metavar="AVD_NAME")
+    parser.add_argument("--choose-managed", action="store_true")
+    parser.add_argument("--minimum-api", type=int, default=0)
+    parser.add_argument("--requested-api", type=int, choices=(30, 34))
+    parser.add_argument("--native-abi", action="append", default=[])
 
     args = parser.parse_args()
 
     try:
         inventory = discover_environment(sdk_root=args.sdk_root, adb=args.adb)
+        if args.choose_managed:
+            if args.native_abi:
+                manifests = {avd["name"]: Path(avd["manifest"]).parent
+                             for avd in inventory["managed_avds"]}
+                for device in inventory["devices"]:
+                    if not device.get("managed_name_match") or not device["online"]:
+                        continue
+                    command = [inventory["tools"]["adb"], "-s", device["serial"]]
+                    identity = probe(command + ["emu", "avd", "path"])
+                    path = parse_console_response(identity["output"]) if identity["status"] == "ok" else None
+                    if not path or Path(path).resolve() != manifests[device["avd_name"]].resolve():
+                        continue
+                    abis = probe(command + ["shell", "getprop", "ro.product.cpu.abilist"])
+                    if abis["status"] == "ok" and abis["output"]:
+                        device["abis"] = abis["output"].split(",")
+            print(json.dumps(choose_managed_avd(
+                inventory, args.minimum_api, args.requested_api, args.native_abi
+            )))
+            return
         if args.select_port:
             print(select_managed_port(inventory, args.select_port))
             return

@@ -104,8 +104,8 @@ def build_evidence_plan(delivery_mode="live", fields=None):
     if delivery_mode not in VALID_DELIVERY_MODES:
         raise ValueError("Invalid delivery mode")
 
-    fields = validate_marker_fields(
-        DEFAULT_FIELDS if fields is None else fields
+    fields = validate_marker_fields(DEFAULT_FIELDS) if fields is None else (
+        validate_marker_fields(fields) if fields else {}
     )
 
     planted = {}
@@ -117,7 +117,7 @@ def build_evidence_plan(delivery_mode="live", fields=None):
             "placement_status": "planned"
         }
 
-    primary = planted["message_body"]["value"]
+    primary = planted.get("message_body", {}).get("value")
 
     return {
         "schema_version": SCHEMA_VERSION,

@@ -3,6 +3,7 @@
 from html import escape
 from urllib.parse import urlsplit
 
+from auditor.app_identity import resolve_app_identity
 from auditor.contract import valid_marker
 
 
@@ -188,6 +189,39 @@ def table(headers, rows):
     )
 
 
+def evidence_files_section(files, command=None, *, current_report=None):
+    files = [item for item in (files or ()) if item["filename"] != current_report]
+    if not files:
+        return ""
+    rows = []
+    dynamic = current_report == "dynamic_report.html"
+    for item in files:
+        filename, location = item["filename"], item["location"]
+        file_cell = f"<code>{e(location)}</code>"
+        if location.rsplit("/", 1)[-1] != filename:
+            file_cell = f"<code>{e(filename)}</code><br>{file_cell}"
+        if href := item.get("href"):
+            file_cell = f'<a href="{e(href)}">{file_cell}</a>'
+        if dynamic and item["privacy"].startswith("Private"):
+            file_cell += '<br><small>Local private evidence</small>'
+        rows.append([file_cell, e(item["purpose"]), e(item["status"])])
+    detail = ""
+    if any(item["filename"] == "fcm.jsonl" for item in files):
+        detail = ('<p>For captured FCM payloads, look for <code>fcm_payload</code> records '
+                  'in <code>fcm.jsonl</code>. The private developer report provides a '
+                  'Payload explorer for those records.</p>')
+    if command:
+        detail += f'<p>Generate the private inspector locally<br><code>{e(command)}</code></p>'
+    return (
+        '<section aria-labelledby="evidence-files"><h2 id="evidence-files">Evidence &amp; Output Files</h2>'
+        + ('<p class="lede">File links open local files from this report’s location.</p>' if dynamic else
+           '<p class="lede">Output paths are relative to this report folder. Evidence paths are '
+           'relative to the repository when a standard run location is known.</p>')
+        + table(["File / Path", "Purpose", "Status"], rows)
+        + detail + "</section>"
+    )
+
+
 def source_links(static):
     links = []
     for field, label in (("app_homepage", "App homepage"), ("apk_source", "APK source")):
@@ -204,9 +238,35 @@ def source_links(static):
     return '<nav aria-label="App sources">' + "".join(links) + "</nav>" if links else ""
 
 
-def static_only_report(results):
-    app = results[0].get("app_name") or results[0]["package"]
-    title = f"{app} notification privacy audit" if len(results) == 1 else "Notification privacy audit"
+def static_code_location(location):
+    label = f"<code>{e(location.get('raw'))}</code>"
+    evidence = location.get("dex_evidence") or {}
+    if not evidence.get("instructions"):
+        return label
+    lines = []
+    for instruction in evidence["instructions"]:
+        offset = instruction.get("offset")
+        prefix = f"{offset:#x}: " if isinstance(offset, int) else ""
+        lines.append(f"<code>{e(prefix + instruction['opcode'] + ' ' + instruction['operands'])}</code>")
+    method = evidence["method"] + evidence.get("descriptor", "")
+    return (
+        label + "<details><summary>View code evidence</summary>"
+        "<p>Selected DEX bytecode instructions. Offsets are in bytes from the start of the method.</p>"
+        f"<p>Class <code>{e(evidence['class'])}</code><br>Method <code>{e(method)}</code></p>"
+        + "<p>" + "<br>".join(lines) + "</p></details>"
+    )
+
+
+def app_identity_line(app):
+    package = f'<code>{e(app["package"])}</code>' if app["package"] else ""
+    version = f'<span>Version {e(app["version"])}</span>' if app["version"] else ""
+    return f'<div class="identity">{package}{version}</div>' if package or version else ""
+
+
+def static_only_report(results, files=None, inspection=None):
+    apps = [resolve_app_identity(static["package"], name=static.get("app_name"),
+                                 version=static.get("app_version")) for static in results]
+    title = f'{apps[0]["name"]} notification privacy audit' if len(results) == 1 else "Notification privacy audit"
     parts = [
         '<!doctype html><html lang="en"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
@@ -214,24 +274,21 @@ def static_only_report(results):
         f"<title>{e(title)} | Static report</title>",
         '<style>' + STATIC_CSS + '</style></head><body><main>',
         f"<header><h1>{e(title)}</h1>",
-        '<p class="lede">Static report · Findings come from base APK code inspection.</p>',
     ]
     if len(results) > 1:
         parts.append("</header>")
-    for static in results:
+    for static, app in zip(results, apps):
         if len(results) > 1:
-            parts.append(f'<section><h2>{e(static.get("app_name") or static["package"])}</h2>')
-        version = static.get("app_version")
-        identity = f'<div class="identity"><code>{e(static["package"])}</code>'
-        if version:
-            identity += f'<span>Version {e(version)}</span>'
-        parts.extend([identity + "</div>", source_links(static)])
+            parts.append(f'<section><h2>{e(app["name"])}</h2>')
+        parts.extend([app_identity_line(app), source_links(static)])
+        if static.get("fixture_origin") == "generated_test_data":
+            parts.append('<p class="lede">Generated fixture data (not empirical).</p>')
         if len(results) == 1:
             parts.append("</header><section>")
         parts.extend([
             "<h2>Static APK analysis</h2>",
-            '<p class="lede">The scan looks for Firebase message handlers and keys '
-            'their code may read from notification payloads.</p>',
+            '<p class="lede">This analysis inspects the base APK for Firebase message handlers '
+            'and keys that their code may read from incoming push notification payloads.</p>',
             '<dl class="legend">',
         ])
         candidates = static.get("candidate_keys") or []
@@ -243,7 +300,7 @@ def static_only_report(results):
              "These cannot establish whether a payload was encrypted."),
             ("Network calls in handler code", static.get("network_calls_detected"),
              "References to networking APIs in the scanned handler paths. "
-             "These reveal possible network activity. Actual destinations and transfers remain unverified."),
+             "These reveal possible network activity."),
         ):
             if value is True:
                 value = "Detected"
@@ -254,10 +311,13 @@ def static_only_report(results):
 
         if candidates:
             parts.append("<h3>Candidate payload keys</h3>")
+            parts.append("<p>The scan looks for string constants used in key lookups, "
+                         "or listed in likely notification serializers. These are clues "
+                         "about what the app may read.</p>")
             locations_by_key = static.get("key_locations") or {}
             parts.append(table(["Key", "Code locations"], [
                 [f"<code>{e(key)}</code>",
-                 "<br>".join(f"<code>{e(location.get('raw'))}</code>"
+                 "<br>".join(static_code_location(location)
                              for location in locations_by_key.get(key, []))
                  or "Not recorded"]
                 for key in candidates
@@ -265,13 +325,18 @@ def static_only_report(results):
         else:
             parts.append("<p>No candidate payload keys were found in the scanned code.</p>")
 
-        parts.append("<details><summary>Handler classes and APK fingerprint</summary>")
+        parts.append("<details><summary>Handler classes and APK identity (SHA-256)</summary>")
         if handlers := static.get("handler_classes"):
             parts.append("<ul>" + "".join(f"<li><code>{e(name)}</code></li>" for name in handlers) + "</ul>")
         else:
             parts.append("<p>No app-specific Firebase handler classes were identified.</p>")
-        parts.append(f'<p>Base APK SHA-256<br><code>{e(static.get("base_apk_sha256"))}</code></p></details></section>')
+        parts.append(
+            '<p>The SHA-256 hash identifies the exact base APK file used for analysis. '
+            'Compare hashes to verify that a repeat analysis uses the same file.</p>'
+            f'<p><code>{e(static.get("base_apk_sha256"))}</code></p></details></section>'
+        )
 
+    parts.append(evidence_files_section(files, inspection, current_report="static_report.html"))
     parts.append(
         '<p class="next">Run a live audit to observe which values reach the monitored Firebase SDK boundary.</p>'
         "</main></body></html>"
@@ -279,11 +344,56 @@ def static_only_report(results):
     return "\n".join(parts)
 
 
+def render_attempt(summary, attempt):
+    """Render a dynamic attempt independently from the static APK report."""
+    heading = readable(attempt["status"])
+    evaluation = readable(attempt["dynamic_evaluation"])
+    detail = {
+        "cancelled": "The researcher stopped preparation before an observation was completed.",
+        "onboarding_blocked": "App setup or registration could not be completed.",
+        "device_unavailable": "The selected device could not be prepared or reached.",
+        "apk_installation_failed": "The app could not be safely installed or its installed identity verified.",
+        "instrumentation_failed": "The collectors could not establish an observation window.",
+        "observation_interrupted": "The observation ended early. Previously saved records remain available.",
+    }.get(attempt["status"], "The audit stopped at the reported stage.")
+    panel = (
+        f'<section aria-label="Attempt outcome"><h2>{e(heading)}</h2>'
+        f'<p>Stage: {e(readable(attempt["stage"]))} · Dynamic evaluation: {e(evaluation)}</p>'
+        f'<p>Run ID: <code>{e(attempt["run_id"])}</code></p>'
+        + f'<p>{e(detail)}</p>'
+        + ('<p>Private diagnostics are saved in <code>attempt.json</code>.</p>' if attempt.get("diagnostics") else "")
+        + f'<p class="next">{e(attempt["next_action"])}</p></section>'
+    )
+    app = resolve_app_identity(attempt.get("package"), name=attempt.get("app_name"),
+                               version=attempt.get("app_version"))
+    title = f'{app["name"]} notification privacy audit'
+    mode = "Synthetic injection attempt" if attempt.get("mode") == "synthetic" else "Live experiment attempt"
+    if any(item.get("fixture_origin") == "generated_test_data" for item in summary.get("static_analysis", [])):
+        mode += " · Generated fixture data (not empirical)"
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
+        f'<title>{e(title)} | Dynamic report</title><style>{STATIC_CSS}</style></head>'
+        f'<body><main><header><h1>{e(title)}</h1>'
+        f'{app_identity_line(app)}'
+        f'<p class="lede">Dynamic attempt report · {e(mode)}</p></header>'
+        f'{panel}'
+        + ('<section><h2>Related static analysis</h2><p>Static APK analysis was completed separately: '
+           '<a href="static_report.html">open the standalone static report</a>. '
+           'Static/dynamic comparison is unavailable because this attempt did not produce comparable payload evidence.</p></section>'
+           if summary.get("static_analysis") else '')
+        + evidence_files_section(summary.get("file_inventory"), summary.get("inspection_command"),
+                                 current_report="dynamic_report.html")
+        + "</main></body></html>"
+    )
+
+
 def html_report(summary, run_metadata=None):
 
     static_results = summary.get("static_analysis", [])
     if static_results and not summary.get("experiments"):
-        return static_only_report(static_results)
+        return static_only_report(static_results, summary.get("file_inventory"))
 
     metadata = run_metadata or {}
 

@@ -32,6 +32,189 @@ Entry template:
 
 ## Progress Log
 
+### 2026-12-09: Presentation reports and original evidence links
+
+Simplified the dynamic report and removed duplicate default HTML and summary
+exports. Canonical JSON preserves correlated payload and agreement counts,
+verified metadata semantics, and synthetic variants. Multi-run aggregation
+and explicit legacy, comparison, and campaign exports remain available.
+Local audits now save the private explorer in the original run folder.
+Findings link to redacted record locations and, when available, directly to
+the corresponding private explorer records.
+
+The full suite ran 410 tests, with 409 passing and the optional Playwright
+test skipped. Generated a fresh static-only pair and a six-file dynamic
+report set. Chrome opened the fixture static report at 390 px and the
+dynamic report at 1280 px, then opened the exact FCM and notification records
+from a private report folder with spaces. All five fixture manifest entries
+verified. The PowerShell parser and `git diff --check` passed.
+
+The shared infrastructure filter changed the generated Discord example
+from 12 of 13 relevant observed fields to 12 of 12 by excluding `__sound`.
+Saved historical results and raw evidence were preserved. Cross-volume
+Windows paths cannot be relative and appear without hyperlinks. No new
+live device experiment was performed.
+
+### 2026-12-09: Consistent application identity across reports
+
+Static, dynamic, and failed-attempt reports now share label resolution and
+show the package and recorded version below the heading. Live and synthetic
+collectors save the label and version from APK metadata tied to the installed
+APK hash. Older runs use recorded labels, matching APK metadata when supplied,
+or the package identifier.
+
+The focused identity and report suite passed 11 tests using mocks and generated
+fixtures. The full unittest suite ran 407 tests, with 406 passing and the
+optional browser check skipped. No device validation was performed.
+
+### 2026-12-09: DEX evidence for static candidate keys
+
+The analyzer now records selected DEX instructions for the existing key
+locations. The static report shows them in expandable sections and keeps
+plain locations for older results. The APK identity section explains how
+to use the SHA-256 hash to reproduce an analysis with the same file.
+
+The focused suite passed 16 tests using mocked DEX instructions and saved
+fixtures. The full unittest suite ran 404 tests, with 403 passing and the
+optional browser test skipped. No APK or device experiment was needed for
+this change.
+
+### 2026-12-09: Report copy and file table refinements
+
+Updated the requested static report copy and simplified the visible file
+tables in both report types. Each table omits its own report and shows one
+file/path cell per artifact. Internal privacy classifications remain intact.
+The focused report suite passed 47 tests with one browser check skipped.
+`.\.venv\Scripts\python.exe -m unittest discover -s tests -q` ran 402 tests,
+with 401 passing and the optional browser check skipped. Live validation
+remains in the backlog.
+
+### 2026-12-09: Generalized live workflows and adaptive instrumentation
+**Who:** Disha
+**What:** Added live experiment selection for messaging, custom inputs, and
+exploratory capture; generalized triggers and lifecycle metadata; kept synthetic
+injection separate. Added capability-based Firebase hooks, manifest callback
+fallback, secondary-process discovery, observation deduplication, and separate
+static/dynamic reports. Added regression coverage and corrected the README's
+process coverage description.
+**Result:** Focused regression command passed 35 tests. The full suite passed
+402 tests with one skipped. `npm run build:frida:live` and the PowerShell parser
+check for `audit.ps1` passed. The skipped test is the malicious-report browser
+test: this environment has Chrome but not the optional Playwright Python
+package. `git diff --check` found no whitespace errors (only line-ending
+warnings).
+**Limitations / follow-ups:** No new live Telegram, Discord, health/calendar,
+or physical-device experiment was performed. Named package processes are
+discovered through ADB; isolated and short-lived processes may still be missed.
+The browser viewport/security test requires the optional Playwright package.
+**Next:** Researcher-run authorized live validations listed in
+`VALIDATION_BACKLOG.md`.
+
+### 2026-12-09: APK-first audit and host-only setup
+
+Added host-only setup for Python, agent builds, and SDK tooling. Full
+setup retains emulator provisioning. The audit saves static analysis and
+the APK fingerprint before managed discovery, prefers compatible AVDs,
+and checks stored specifications and observable ABIs. It reuses the same
+attempt and verifies the APK hash before continuing.
+
+**Validation:** Host-only setup succeeded on the prepared Windows host
+with no change to the ADB inventory. An API 35-minimum generated APK
+produced a compatibility report without launching or installing anything.
+A separate generated APK preserved its static findings in the same
+attempt when the selected device was unavailable. A read-only chooser
+probe selected the existing managed API 34 AVD for an x86_64 APK.
+The full suite passed 388 tests with Chrome browser checks enabled.
+
+The SDK manager deprecation warning reproduced during host-only setup.
+The existing SDK tooling completed successfully. The separately reported
+devices.xml warnings did not recur in that check. Independent fresh-machine
+provisioning and live validation remain pending.
+
+### 2026-12-09: Detached launch and targeted repair verified
+
+Through `audit.ps1`, the original managed API 34 AVD at `emulator-5556`
+started with SwiftShader and separate startup logs. Boot and System UI checks
+passed, Frida was restored, and the command exited after producing the expected
+report for a deliberately absent package. This check was headless. Under the
+same device identity protections and an exclusive lock, temporarily restarting
+ADB without root triggered targeted root restoration and collector reassessment.
+Temporarily revoking the audit listener permission triggered the listener-only
+repair. Both repairs restored readiness. The separate validation AVD was untouched.
+
+Two generated static audits also produced separate primary HTML reports. The
+patched dynamic report and private inspector passed Chrome desktop and mobile
+checks using generated evidence. Controlled receiver, Discord, and rooted-phone
+empirical experiments remain pending.
+
+### 2026-12-09: Failure artifacts, report inventory, and recovery implementation
+
+Added attempt records outside collection evidence, explicit onboarding
+blocks and cancellation, static fallback reports, local notification
+snapshots, and campaign accounting for attempts. A generated APK audited
+against an unavailable emulator retained its static findings and fingerprint
+and produced a report marked not evaluated. Generated regressions cover
+selected failure stages and interruption.
+
+Introduced configurable graphics, isolated launch logs, post-boot checks,
+managed root restoration, and setup reuse. An initial SwiftShader launch
+through audit.ps1 reached API 34 startup and restored Frida. The captured
+terminal command stayed open until the process stopped. A subsequent launch
+uses explicit detached process and handle flags.
+
+Reused the static design in dynamic and private reports and added a
+mode-aware Evidence & Output Files section. Chrome tests exercised
+shareable and private layouts at desktop and mobile widths. Added
+private typed input configuration and prompts, an exploratory mode,
+and an opt-in USB workflow for already-rooted ARM64 phones. Physical
+device behavior is covered by mocks and awaits authorized hardware.
+
+An npm audit identified three moderate entries in the locked JavaScript
+toolchain (frida, frida-compile, and minimatch). No lockfile changes were made.
+
+### 2026-12-09: Researcher-reported clean-checkout validation
+
+Disha tested `feat/runtime-v2` in the fresh clone `C:\Users\Dell\push-audit-validation` using:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup.ps1 -InstallPrerequisites -Name PushPrivacy-Validation -Port 5558
+```
+
+All six setup stages completed and printed ENVIRONMENT READY. Python 3.13.14,
+JDK 17.0.21, and Node.js 26.13.0 were available. A new Python environment
+installed the pinned dependencies and built both Frida agents. Of 365 tests,
+364 passed and one was skipped. SDK components and host acceleration were
+reused. The new Google APIs API 34 x86_64 AVD used Pixel 5, 4096 MB RAM,
+four CPU cores, and 8 GB storage. Frida 17.24.3 passed checksum and
+connectivity checks. The listener was installed, granted access, and passed
+the independent shell notification smoke test (`runs/smoke_1d4eec6ed750`).
+The environment manifest was generated. This was a clean checkout on an
+already prepared host. Nonfatal warnings included three moderate npm
+vulnerabilities, SDK manager deprecation messages, and devices.xml loading
+errors. Dependency updates need compatibility review.
+
+A legitimate WhatsApp APK (com.whatsapp 2.26.48.75; minimum API 23, target API
+36; arm64-v8a, armeabi-v7a, x86, x86_64) produced a static HTML report. The
+handler was `com.whatsapp.infra.push.GcmListenerService`. Candidate keys
+were `notify` and `pjid`. Decryption and network API heuristics returned
+false. Base APK SHA-256:
+`8f3e9509a198e4a435a0ce8655a48bc8845cf870ff44254c1a829cef96aa260c`.
+The keys' meanings were unverified and the heuristic results provide no
+evidence of confidentiality. Installation and launch succeeded. Registration
+was blocked by a temporary-unavailability error and a reported ROM warning.
+The cause was unverified. Dynamic FCM exposure was not evaluated.
+
+The emulator displayed a black screen after boot while ADB reported it awake.
+Logs showed gfxstream/OpenGL errors, including glTexImage2D 0x502 and
+glPixelStorei 0x501. SwiftShader made the window usable after an initial System
+UI ANR. Ctrl+C terminated a foreground launch. A subsequent detached
+Start-Process launch exposed the missing targeted ADB root recovery.
+
+Pallak cloned the branch, installed Python dependencies, and built an offline
+report from a generated fixture. Winget source errors and institutional
+installation policy blocked Java and Node.js on her managed Windows computer.
+Independent dynamic setup remains pending.
+
 ### 2026-12-09: Static report redesign
 
 **What:** Added an app-specific static HTML title using the APK label, with

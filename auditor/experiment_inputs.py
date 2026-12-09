@@ -65,14 +65,18 @@ def find_inputs(run_dir):
     return None
 
 
-def _load_file(path):
+def read_inputs_document(path):
+    """Read private input configuration without displaying YAML source text."""
     text = Path(path).read_text(encoding="utf-8-sig")
     if Path(path).suffix in (".yaml", ".yml"):
         try:
             import yaml
         except ImportError as exc:
             raise InputsError("PyYAML is needed to read YAML inputs") from exc
-        return yaml.safe_load(text)
+        try:
+            return yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            raise InputsError("Invalid YAML input document") from exc
     return json.loads(text)
 
 
@@ -97,8 +101,8 @@ def validate_inputs(data, run):
         raise InputsError("Inputs belong to a different run or package")
 
     fields = data.get("sensitive_fields")
-    if not isinstance(fields, dict) or not fields:
-        raise InputsError("sensitive_fields must be a nonempty object")
+    if not isinstance(fields, dict) or (not fields and not data.get("expected_metadata")):
+        raise InputsError("Provide sensitive fields or independently known metadata")
 
     clean_fields = {}
     for name, spec in fields.items():
@@ -125,11 +129,18 @@ def validate_inputs(data, run):
         status = spec.get("entry_status", "planned")
         if status not in ENTRY_STATUSES:
             raise InputsError(f"{where}: unknown entry_status {status!r}")
+        provenance = spec.get("entry_provenance", "not_confirmed")
+        if provenance not in {
+            "not_confirmed", "researcher_reported_current",
+            "researcher_reported_prior", "independently_verified",
+        }:
+            raise InputsError(f"{where}: unknown entry_provenance {provenance!r}")
         clean_fields[name] = {
             "value": value,
             "category": category,
             "match_policy": policy,
             "entry_status": status,
+            "entry_provenance": provenance,
             "expected_field_path": _field_path(spec.get("expected_field_path"), where),
             "shareable": spec.get("shareable") is True,
         }
@@ -166,7 +177,7 @@ def validate_inputs(data, run):
 
 def load_inputs(path, run):
     try:
-        data = _load_file(path)
+        data = read_inputs_document(path)
     except (OSError, ValueError) as exc:
         raise InputsError(f"Inputs file could not be read: {exc}") from exc
     return validate_inputs(data, run)

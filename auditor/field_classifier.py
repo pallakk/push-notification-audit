@@ -20,13 +20,15 @@ INFRASTRUCTURE = re.compile(
 # (pattern on the field name, suggested meaning, semantic category)
 NAME_RULES = [
     (r"(^|_)(e_?mail|email_address)($|_)", "Possible email address", "personal_identity"),
+    (r"(^|_)(phone(_?(number|no))?|mobile_?number|msisdn)($|_)", "Possible phone number", "personal_identity"),
+    (r"(^|_)((first|last|full|given|family)_?name|surname|name)($|_)", "Possible personal name", "personal_identity"),
     (r"(user_?name|display_?name|nick(name)?|handle)", "Possible username or display name", "personal_identity"),
     (r"(sender|author|from_user)", "Possible sender information", "personal_identity"),
     (r"(recipient|receiver|receiving|to_user)", "Possible recipient information", "personal_identity"),
     (r"(^|_)(user|account|member|profile|customer)_?id($|_)", "Possible account identifier", "account_device_identifier"),
     (r"(device_?id|install(ation)?_?id|advertis)", "Possible device identifier", "account_device_identifier"),
     (r"(channel|conversation|thread|chat|room|group)_?(id|key)?$", "Possible conversation identifier", "relationship_metadata"),
-    (r"(^|_)(message|msg|notification|notif)_?id$", "Possible message identifier", "account_device_identifier"),
+    (r"(^|_)(message|msg|notification|notif)_?id$", "Possible message identifier", "message_metadata"),
     (r"(message|msg|body|content|text|title|alert|preview|snippet)", "Possible message or notification content", "communication_content"),
     (r"(lat(itude)?|lon(g|gitude)?|geo|location|address|city|zip|postal)", "Possible location information", "location"),
     (r"(health|medical|diagnos|symptom|medication|dose|heart|blood|glucose|weight|bmi|cycle|period|pregnan|appointment|doctor|clinic)", "Possible health information", "health"),
@@ -43,7 +45,8 @@ VALUE_RULES = [
 
 
 def _key_text(field_path):
-    return str(field_path[-1]) if field_path else ""
+    key = next((part for part in reversed(field_path) if isinstance(part, str)), "")
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", key)
 
 
 def suggest(field_path, value):

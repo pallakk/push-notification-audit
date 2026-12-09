@@ -58,10 +58,14 @@ def static_detail(static):
     for entry in static.get("keys") or []:
         found = entry.get("found_in")
         found = found if isinstance(found, list) else ([found] if found else [])
+        locations = [parse_location(f, handlers) for f in found]
+        # Current analyzer output records the excerpt for its single selected location.
+        if len(locations) == 1 and entry.get("dex_evidence"):
+            locations[0]["dex_evidence"] = entry["dex_evidence"]
         keys.append({
             "key": entry.get("key"),
             "reserved_infrastructure": bool(RESERVED.match(str(entry.get("key")))),
-            "locations": [parse_location(f, handlers) for f in found],
+            "locations": locations,
         })
     return {
         "package": static.get("app"),

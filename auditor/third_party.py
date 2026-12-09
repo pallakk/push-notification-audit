@@ -43,7 +43,8 @@ def evaluate_third_party(run, fcm, notifications):
     matches = [e for e in obs.eligible_payloads if payload_plain(e)]
     payload_hits = [h for e in matches for h in payload_plain(e)]
     message_ids = {
-        normalize_fcm_id(e["payload"]["extras"].get("google.message_id"))
+        normalize_fcm_id(e["payload"]["extras"].get("google.message_id")
+                         or e["payload"].get("message_id"))
         for e in matches
     } - {None}
 

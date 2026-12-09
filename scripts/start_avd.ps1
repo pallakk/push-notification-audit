@@ -10,7 +10,12 @@
 
     [switch]$Headless,
 
-    [string]$SdkRoot = ""
+    [string]$SdkRoot = "",
+
+    [ValidateSet("auto", "host", "swiftshader")]
+    [string]$Gpu = "auto",
+
+    [hashtable]$DeviceLock
 )
 
 $ErrorActionPreference = "Stop"
@@ -40,6 +45,17 @@ $Adb = Join-Path $SdkRoot "platform-tools\adb.exe"
 $Emulator = Join-Path $SdkRoot "emulator\emulator.exe"
 
 $Serial = "emulator-$Port"
+. "$PSScriptRoot\device_lock.ps1"
+$OwnsLock = -not $DeviceLock
+if ($OwnsLock) {
+    $DeviceLock = Enter-AuditDeviceLock -Repo $Repo -Serial $Serial
+} elseif (
+    $DeviceLock.Path -ne (Join-Path $Repo "runs\$Serial.lock") -or
+    -not $DeviceLock.Stream.CanWrite
+) {
+    throw "Startup device lock ownership could not be verified."
+}
+try {
 
 $AvdPath = Join-Path $Repo "tools\avds\$Name.avd"
 $ManifestPath = Join-Path $AvdPath "audit-environment.json"
@@ -159,6 +175,8 @@ Write-Host "[CONFIG] AVD: $Name"
 Write-Host "[CONFIG] Serial: $Serial"
 Write-Host "[CONFIG] Headless requested: $Headless"
 
+$Process = $null
+$LogPrefix = $null
 Write-Host "[CHECK] Enumerating connected Android devices"
 
 $Devices = @(
@@ -236,33 +254,50 @@ if ($Running -contains $Serial) {
     $LaunchArgs = @(
         "-avd", $Name,
         "-port", "$Port",
+        "-gpu", $Gpu,
         "-no-snapshot-load"
     )
 
+    if ($Gpu -eq "swiftshader") {
+        $LaunchArgs[-1] = "-no-snapshot"
+    }
     if ($Headless) {
         $LaunchArgs += "-no-window"
     }
 
-    Write-Host "[START] Launching dedicated research emulator"
+    $LaunchId = [DateTime]::UtcNow.ToString("yyyyMMddTHHmmssfffZ") + "-" + [guid]::NewGuid().ToString("N").Substring(0, 8)
+    $LogPrefix = Join-Path $Logs "$Name-$LaunchId"
+    Write-Host "[START] Launching dedicated research emulator with GPU mode $Gpu"
 
-    $Process = Start-Process `
-        -FilePath $Emulator `
-        -ArgumentList $LaunchArgs `
-        -RedirectStandardOutput "$Logs\$Name.stdout.log" `
-        -RedirectStandardError "$Logs\$Name.stderr.log" `
-        -PassThru
+    $LauncherPython = Join-Path $Repo ".venv\Scripts\python.exe"
+    if (-not (Test-Path -LiteralPath $LauncherPython)) {
+        throw "The repository Python environment is missing. Run setup.ps1 first."
+    }
+    $Launcher = Join-Path $Repo "auditor\emulator_launch.py"
+    $LauncherPid = & $LauncherPython $Launcher $Emulator $LogPrefix @LaunchArgs
+    if ($LASTEXITCODE -ne 0 -or "$LauncherPid" -notmatch '^\d+$') {
+        throw "Managed emulator launch failed. Inspect $LogPrefix.stderr.log."
+    }
+    $Process = Get-Process -Id ([int]$LauncherPid) -ErrorAction SilentlyContinue
+    if (-not $Process) {
+        throw "Emulator exited immediately. Inspect $LogPrefix.stderr.log."
+    }
 
     Write-Host "[INFO] Launcher PID: $($Process.Id)"
-    Write-Host "[INFO] Startup logs: $Logs"
+    Write-Host "[INFO] Startup logs: $LogPrefix.stdout.log and $LogPrefix.stderr.log"
 }
 
 Write-Host "[WAIT] Waiting for Android to finish booting"
 
 $Deadline = (Get-Date).AddSeconds($BootTimeoutSeconds)
 $Ready = $false
+$ResponsiveSamples = 0
 
 while ((Get-Date) -lt $Deadline) {
 
+    if ($Process -and $Process.HasExited) {
+        throw "Emulator launcher exited with code $($Process.ExitCode). Inspect $LogPrefix.stderr.log."
+    }
     $State = Invoke-AdbProbe -Arguments @(
         "-s", $Serial, "get-state"
     )
@@ -283,20 +318,37 @@ while ((Get-Date) -lt $Deadline) {
             )
 
             if ($Boot -eq "1") {
-                $Ready = $true
-                break
+                $Display = Invoke-BoundedTool -Arguments @(
+                    "-s", $Serial, "shell", "wm", "size"
+                ) -TimeoutSeconds 5 -AllowFailure
+                $SystemUi = Invoke-BoundedTool -Arguments @(
+                    "-s", $Serial, "shell", "pidof", "com.android.systemui"
+                ) -TimeoutSeconds 5 -AllowFailure
+                if ("$Display" -match "Physical size:" -and "$SystemUi" -match '^\d+$') {
+                    $ResponsiveSamples++
+                    if ($ResponsiveSamples -ge 2) {
+                        $Ready = $true
+                        break
+                    }
+                    Start-Sleep -Seconds 3
+                    continue
+                }
             }
         }
     }
 
+    $ResponsiveSamples = 0
     Start-Sleep -Seconds 3
 }
 
 if (-not $Ready) {
-    throw "Emulator boot timed out. Inspect startup logs."
+    throw "Android did not reach stable boot and System UI readiness. Inspect the startup logs. If the emulator is black, relaunch the verified AVD with -Gpu swiftshader."
 }
 
-Write-Host "[PASS] Android boot completed"
+Write-Host "[PASS] Android boot and System UI service checks passed"
+if (-not $Headless) {
+    Write-Host "[INFO] Confirm the window is visible. For a black screen or graphics errors, close this AVD and relaunch with -Gpu swiftshader."
+}
 Write-Host "[PASS] AVD identity verified"
 
 $Api = Invoke-AdbBounded -Arguments @("-s", $Serial, "shell", "getprop ro.build.version.sdk")
@@ -323,9 +375,12 @@ if (
     throw "Selected emulator is not running from the managed AVD directory."
 }
 
-Invoke-AdbBounded -Arguments @(
-    "-s", $Serial, "root"
-) -TimeoutSeconds 30
+if ((Invoke-AdbBounded -Arguments @("-s", $Serial, "shell", "id", "-u")) -ne "0") {
+    if ((Invoke-AdbBounded -Arguments @("-s", $Serial, "shell", "getprop", "ro.debuggable")) -ne "1") {
+        throw "The managed image is not debuggable. Use a supported Google APIs image."
+    }
+    Invoke-AdbBounded -Arguments @("-s", $Serial, "root") -TimeoutSeconds 30
+}
 
 $Deadline = (Get-Date).AddSeconds(45)
 $RootReady = $false
@@ -374,3 +429,8 @@ Invoke-AdbBounded -Arguments @("-s", $Serial, "shell", "df -h /data") -TimeoutSe
 Write-Host "`n[PASS] Dedicated research emulator ready"
 Write-Host "[DEVICE] $Serial"
 Write-Host "[INFO] Existing unrelated emulators were not modified."
+} finally {
+    if ($OwnsLock) {
+        Exit-AuditDeviceLock $DeviceLock
+    }
+}

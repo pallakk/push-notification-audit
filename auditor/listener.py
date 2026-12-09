@@ -83,11 +83,20 @@ class Listener:
         raise AuditError('Listener not ready; grant Notification Access to the debug app.')
 
     def stop(self, output):
-        # Stop collecting first. Retain original on-device file for recovery.
-        self.configure(False)
-        time.sleep(.25)
+        try:
+            self.configure(False)
+            time.sleep(.25)
+        finally:
+            self.export(output)
+
+    def export(self, output):
+        """Keep a local snapshot in case the emulator becomes unreachable."""
         p = self.device.call('exec-out', 'run-as', APP, 'cat', self.remote)
-        output.write_bytes(p.stdout)
+        if output.exists() and output.stat().st_size > len(p.stdout):
+            raise AuditError("Listener returned fewer bytes than the previous snapshot; retained the previous evidence")
+        temporary = output.with_suffix(".jsonl.tmp")
+        temporary.write_bytes(p.stdout)
+        temporary.replace(output)
 
 
 def main():

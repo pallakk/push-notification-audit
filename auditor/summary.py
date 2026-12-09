@@ -141,6 +141,7 @@ def summarize_static(path, experiments):
         "package": static["app"],
         "app_name": static.get("app_name"),
         "app_homepage": static.get("app_homepage"),
+        "fixture_origin": static.get("fixture_origin"),
         "apk_source": static.get("apk_source"),
         "app_version": static["version"],
         "base_apk_sha256": static["apk_sha256"],

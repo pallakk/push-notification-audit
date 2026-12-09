@@ -175,7 +175,7 @@ class CampaignTests(unittest.TestCase):
         for value in ("100000000000000001", "Example Medical Center", "fixture-avatar"):
             self.assertNotIn(value, text)
         self.assertTrue({"campaign_report.html", "campaign.json", "experiments.csv",
-                         "findings.csv", "report.html", "manifest.json"} <= files)
+                         "findings.csv", "dynamic_report.html", "manifest.json"} <= files)
         self.assertNotIn("developer_report.html", files)
 
     def test_invalid_campaigns(self):

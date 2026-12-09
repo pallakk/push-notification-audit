@@ -128,14 +128,16 @@ class CompareTests(unittest.TestCase):
 
     def test_overlap(self):
         result = compare_keys(
-            {"message", "sender", "title"},
-            {"message", "sender", "__sound"}
+            {"message", "sender", "title", "__sound", "google.message_id"},
+            {"message", "sender", "__sound", "google.message_id"}
         )
 
         self.assertEqual(result["overlap_count"], 2)
         self.assertEqual(result["static_only_keys"], ["title"])
-        self.assertEqual(result["dynamic_only_keys"], ["__sound"])
-        self.assertEqual(result["observed_key_recall_percent"], 66.67)
+        self.assertEqual(result["dynamic_only_keys"], [])
+        self.assertEqual(result["reserved_dynamic_keys"], ["__sound", "google.message_id"])
+        self.assertEqual(result["reserved_static_keys"], result["reserved_dynamic_keys"])
+        self.assertEqual(result["observed_key_recall_percent"], 100)
 
     def test_empty_dynamic(self):
         result = compare_keys({"message"}, set())

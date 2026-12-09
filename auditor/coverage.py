@@ -1,6 +1,7 @@
 """Cross-source grouping without promoting candidate evidence."""
 
 from .correlation import normalize_fcm_id, same_run
+from .instrumentation import is_primary_firebase_observation
 
 
 SOURCES = {
@@ -25,11 +26,14 @@ def summarize_sources(run, events):
 
         source = event.get("instrumentation_source")
 
-        if (
-            not same_run(run, event)
-            or event.get("delivery_mode") != "live"
-            or source != SOURCES[kind]
-        ):
+        expected = SOURCES[kind]
+        if (not same_run(run, event) or event.get("delivery_mode") != "live"
+                or (kind == "fcm_payload" and source not in {
+                    "firebase_sdk_handle_intent", "firebase_sdk_on_message_received"
+                })
+                or (kind == "fcm_payload" and source == "firebase_sdk_on_message_received"
+                    and not is_primary_firebase_observation(source, event.get("payload")))
+                or (kind != "fcm_payload" and source != expected)):
             ignored += 1
             continue
 
@@ -46,7 +50,7 @@ def summarize_sources(run, events):
             continue
 
         message_id = normalize_fcm_id(
-            extras.get("google.message_id")
+            extras.get("google.message_id") or payload.get("message_id")
         )
 
         if message_id is None:

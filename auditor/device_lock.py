@@ -11,11 +11,12 @@ from .device import AuditError, ROOT
 def device_run_lock(
     serial, run_id, *,
     already_held=False,
-    root=None
+    root=None, physical=False
 ):
 
-    if not re.fullmatch(r"emulator-\d+", serial):
-        raise AuditError("Invalid emulator serial")
+    pattern = r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}" if physical else r"emulator-\d+"
+    if not re.fullmatch(pattern, serial or "") or (physical and serial.startswith("emulator-")):
+        raise AuditError("Invalid device serial")
 
     if not re.fullmatch(
         r"\d{8}T\d{6}Z_[a-f0-9]{10}", run_id
@@ -29,7 +30,7 @@ def device_run_lock(
 
     directory.mkdir(parents=True, exist_ok=True)
 
-    lock = directory / f"{serial}.lock"
+    lock = directory / (f"physical-{serial.upper()}.lock" if physical else f"{serial}.lock")
 
     if already_held:
 

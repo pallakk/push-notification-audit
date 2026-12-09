@@ -18,6 +18,7 @@ Expected values are private and never exported to shareable reports.
 """
 
 from .metadata_check import FIELDS as DISCORD_FIELDS
+from .provenance import EVIDENCE_KEY, evidence_ref
 
 
 def _leaves(value, path=()):
@@ -61,7 +62,7 @@ def verify_expected_metadata(expected, correlated_payloads):
         }
 
     snapshots = [e["payload"]["extras"] for e in correlated_payloads]
-    results, levels, paths = {}, {}, {}
+    results, levels, paths, refs = {}, {}, {}, {}
 
     for name, spec in expected.items():
         value = spec["value"]
@@ -104,6 +105,16 @@ def verify_expected_metadata(expected, correlated_payloads):
         paths[name] = matched_paths
         if status == "exact_match":
             levels[name] = "independently_verified"
+            for event, snap in zip(correlated_payloads, snapshots):
+                if not event.get(EVIDENCE_KEY):
+                    continue
+                for matched_path in matched_paths:
+                    leaf, found = _at_path(snap, matched_path)
+                    if found and leaf is not None and str(leaf) == value:
+                        refs.setdefault(name, []).append(evidence_ref(
+                            event, {"field_path": matched_path, "form": "exact_value"},
+                            role="primary_sdk_payload", within_window=True,
+                        ))
 
     verified = sorted(n for n, s in results.items() if s == "exact_match")
     return {
@@ -113,6 +124,7 @@ def verify_expected_metadata(expected, correlated_payloads):
         "verified_metadata_fields": verified,
         "verification_levels": levels,
         "observed_paths": paths,
+        "evidence_refs": refs,
         "exact_matches": len(verified),
         "tested_fields": len(results),
     }
@@ -126,7 +138,7 @@ def discord_expected_metadata(validation):
         "user_id": "personal_identity",
         "receiving_user_id": "personal_identity",
         "channel_id": "relationship_metadata",
-        "message_id": "account_device_identifier",
+        "message_id": "message_metadata",
     }
     return {
         field: {

@@ -9,8 +9,8 @@ from .correlation import (
     same_run,
     timestamp,
     normalize_fcm_id,
-    RECEIVE_ACTIONS
 )
+from .instrumentation import is_primary_firebase_observation
 from .findings import marker_hits
 from .third_party import evaluate_third_party
 from .events import read_events
@@ -23,6 +23,15 @@ FIELDS = {
     "channel_id": "Private conversation channel ID",
     "message_id": "Original test message ID"
 }
+
+
+class CorrelatedSnapshot(dict):
+    """Payload data plus separately retained Firebase SDK message identity."""
+
+    def __init__(self, extras, message_id, event):
+        super().__init__(extras)
+        self.sdk_message_id = message_id
+        self.event = event
 
 
 def correlated_snapshots(run, events):
@@ -47,17 +56,13 @@ def correlated_snapshots(run, events):
         if event.get("delivery_mode") != "live":
             continue
 
-        if event.get("instrumentation_source") != (
-            "firebase_sdk_handle_intent"
+        payload = event.get("payload", {})
+        if not is_primary_firebase_observation(
+            event.get("instrumentation_source"), payload
         ):
             continue
 
         if not start <= timestamp(event["timestamp"]) <= end:
-            continue
-
-        payload = event.get("payload", {})
-
-        if payload.get("action") not in RECEIVE_ACTIONS:
             continue
 
         extras = payload.get("extras", {})
@@ -70,10 +75,10 @@ def correlated_snapshots(run, events):
         if not any(h["form"] == "plain" for h in hits):
             continue
 
-        snapshots.append(extras)
+        snapshots.append(CorrelatedSnapshot(extras, payload.get("message_id"), event))
 
     ids = {
-        normalize_fcm_id(s.get("google.message_id"))
+        normalize_fcm_id(s.get("google.message_id") or s.sdk_message_id)
         for s in snapshots
     }
 

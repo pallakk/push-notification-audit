@@ -7,7 +7,10 @@ audit commands, start with the [README](../README.md).
 
 ## Setup and device selection
 
-Run `setup.ps1` from the repository root for initial preparation. It
+Run `setup.ps1 -HostOnly -InstallPrerequisites` to prepare the Windows host
+without creating or starting an emulator. An APK audit saves static evidence
+before selecting or provisioning a managed emulator. Full `setup.ps1`
+remains available to prepare a default device explicitly. It
 prepares the host dependencies and SDK, creates or reuses a managed AVD,
 verifies boot and root access, provisions Frida, and installs and tests
 the independent notification listener. The default AVD is
@@ -42,6 +45,32 @@ the package selected by an active experiment. The independent shell
 notification test runs during listener provisioning and validates the
 listener path without FCM delivery. It saves generated evidence under
 `runs/smoke_*/`.
+
+Build only the listener for a research phone from a Windows checkout with
+JDK 17, Android SDK platform 35, and SDK build-tools 34.0.0 installed.
+
+```powershell
+.\receiver\gradlew.bat --project-dir .\notification-listener --no-daemon :app:assembleDebug
+```
+
+The output is `notification-listener/app/build/outputs/apk/debug/app-debug.apk`.
+This invokes the tracked Gradle wrapper against the listener project.
+
+## Recovery and physical phones
+
+The launcher uses a detached Windows process, distinct startup logs, and
+a bounded boot check that requires two successive responses from the
+display service and observations of the System UI process. These checks cannot prove the host window
+is visible. Use `-Gpu swiftshader` on a new launch if host graphics fail.
+Unexpected ADB loss during an observation preserves the latest local
+notification snapshot and any SDK records already captured.
+
+Physical audits use independent readiness and provisioning. Select an
+already-rooted ARM64 USB phone explicitly and approve ADB authorization.
+See the [physical phone workflow](../README.md#rooted-physical-research-phones).
+The implementation checks the device serial against Android properties,
+checks existing ADB shell or su root, and pins the ARM64 Frida checksum.
+Device-specific USB and su behavior still needs empirical validation.
 
 ## Experiment lifecycle
 
@@ -112,13 +141,18 @@ events or failed attachment can leave the result inconclusive.
 
 ## Reports and recovery
 
-Static and dynamic reports are stored in `results/unified/<run_id>/`.
-The unified dynamic audit produces the readable report, structured
-findings, evidence manifest, and compatibility summaries when usable
-run evidence is available. Use `python -m auditor.report` to rebuild
-reports, add private input definitions, or request the private developer
-inspector. Setup or input failures before a run folder is created may
-produce terminal diagnostics only.
+Static and dynamic reports are stored separately in `results/unified/<run_id>/`.
+`static_report.html` is written immediately after successful APK analysis,
+before device provisioning, app installation, or onboarding. Live and
+synthetic workflows later write `dynamic_report.html`, `findings.json`,
+`evidence_check.json`, and `manifest.json`. A failure keeps the
+static report and creates a dynamic attempt report with stage, outcome, and
+next action. The dynamic report does not repeat static candidate inventories.
+Local dynamic audits place the default private payload explorer and private
+manifest beside the original evidence under `runs/<run_id>/`. The dynamic
+report links to local files and to specific explorer records when available.
+Use `python -m auditor.report` to rebuild the standalone reports, adding
+`--private` for local inspection.
 
 The runner disables capture during normal cleanup. If the host exits
 unexpectedly, the on-device listener configuration expires after its
@@ -129,8 +163,10 @@ device lock only after confirming that no audit or setup is running.
 
 ## Validation status
 
-The integrated development branch passed offline regression and browser
-tests. The API 34 research emulator passed the independent listener
+The development worktree's adaptive Firebase entry-point discovery and
+separate static/dynamic outputs pass mocked regression tests; Telegram's
+obfuscated manifest service and callback signature were inspected from its
+APK, but no Telegram live run has been performed. The API 34 research emulator passed the independent listener
 smoke check and targeted restoration of a stopped Frida server. Historical
 controlled and Discord results are documented in [PROGRESS.md](../PROGRESS.md).
 Fresh-machine Windows reproduction and authorized live and synthetic

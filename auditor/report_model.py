@@ -23,6 +23,9 @@ from .field_classifier import classify_fields, load_annotations
 from .findings import ALERT_FIELDS
 from .provenance import EVIDENCE_KEY, public_ref, strip_tags
 from .static_view import compare_static_dynamic, static_detail
+from .app_identity import run_app_identity
+from .instrumentation import is_primary_firebase_observation
+from .metadata_check import FIELDS as DISCORD_METADATA_LABELS
 
 MODEL_SCHEMA_VERSION = 1
 LOG_LIMIT_BYTES = 200_000
@@ -45,6 +48,7 @@ CATEGORY_LABELS = {
     "communication_content": "Private message content",
     "personal_identity": "Personal identity",
     "relationship_metadata": "Relationship and conversation metadata",
+    "message_metadata": "Message metadata",
     "health": "Health information",
     "location": "Location information",
     "financial": "Financial information",
@@ -265,6 +269,7 @@ def _findings(result, synthetic):
             "explanation": _explain(finding, synthetic),
             "technical_payload_fields": primary_fields,
             "technical_notification_fields": note_fields,
+            "synthetic_input_field": finding.get("synthetic_input_field"),
             "correlation_basis": finding.get("correlation_basis") or [],
             "evidence_counts": finding.get("evidence_counts"),
             "evidence_refs": finding.get("evidence_refs", []),
@@ -276,14 +281,20 @@ def _findings(result, synthetic):
     discord_categories = {
         "user_username": "personal_identity", "user_id": "personal_identity",
         "receiving_user_id": "personal_identity",
-        "channel_id": "relationship_metadata", "message_id": "account_device_identifier",
+        "channel_id": "relationship_metadata", "message_id": "message_metadata",
     }
     for name in metadata.get("verified_metadata_fields") or []:
         category = (categories.get(name) or {}).get("semantic_category") \
             or discord_categories.get(name, "unknown")
         paths = (metadata.get("observed_paths") or {}).get(name) or []
+        artifact = (metadata.get("verification_artifacts") or {}).get(name)
+        semantic = (metadata.get("verified_field_semantics") or {}).get(name)
+        description = ("Sender display name" if semantic == "sender_display_name"
+                       else DISCORD_METADATA_LABELS.get(name) if artifact == "metadata_validation.json"
+                       else None)
         groups.setdefault(category, []).append({
             "name": name,
+            "description": description,
             "status": "independently_verified",
             "status_label": STATUS_LABELS["independently_verified"],
             "explanation": "The correlated payload contained a value equal to the researcher's controlled expected value.",
@@ -291,7 +302,8 @@ def _findings(result, synthetic):
             "technical_notification_fields": [],
             "correlation_basis": ["controlled_expected_value"],
             "evidence_counts": None,
-            "evidence_refs": [],
+            "evidence_refs": (metadata.get("evidence_refs") or {}).get(name, []),
+            "verification_artifact": artifact,
             "excluded_evidence_refs": [],
         })
 
@@ -336,14 +348,16 @@ def _recommendations(result, findings):
     encoded = any(r["match_type"] in ("encoded_base64", "encoded_url")
                   for g in findings for f in g["fields"] for r in f["evidence_refs"])
     recs = []
-    if cats - {"personal_identity", "relationship_metadata", "account_device_identifier"}:
+    metadata_categories = {"personal_identity", "relationship_metadata",
+                           "account_device_identifier", "message_metadata"}
+    if cats - metadata_categories:
         recs.append(("Avoid placing sensitive content in plaintext push payloads.",
                      "May require fetching content after the push, which adds latency and needs connectivity."))
         recs.append(("Encrypt sensitive notification content before submitting it to the provider, where appropriate.",
                      "Needs key management on the device; the provider still sees metadata and timing."))
         recs.append(("Consider sending an opaque event identifier and retrieving the content over an authenticated channel.",
                      "Adds a network request when the notification arrives."))
-    if cats & {"personal_identity", "relationship_metadata", "account_device_identifier"}:
+    if cats & metadata_categories:
         recs.append(("Minimize notification metadata such as account, sender and conversation identifiers.",
                      "Some identifiers may be needed for routing or grouping notifications."))
     recs.append(("Consider privacy-preserving notification previews (for example, hiding content on the lock screen).",
@@ -475,7 +489,7 @@ def _primary_secondary(fcm):
         extras = payload.get("extras") if isinstance(payload.get("extras"), dict) else None
         if extras is None:
             continue
-        mid = normalize_fcm_id(extras.get("google.message_id"))
+        mid = normalize_fcm_id(extras.get("google.message_id") or payload.get("message_id"))
         if not mid:
             continue
         role = "primary" if row["event"] == "fcm_payload" else "secondary"
@@ -543,20 +557,37 @@ def build_run_model(run_dir, static_path=None, inputs_path=None, annotations_pat
     findings = _findings(result, synthetic)
     env = run.get("environment") or {}
     states = run.get("app_state_samples") or []
+    observation_counts = {
+        "primary_fcm_payloads": sum(
+            1 for event in fcm
+            if isinstance(event, dict) and event.get("event") == "fcm_payload"
+            and is_primary_firebase_observation(
+                event.get("instrumentation_source"), event.get("payload")
+            )
+        ),
+        "secondary_bundle_candidates": sum(
+            1 for event in fcm if isinstance(event, dict)
+            and event.get("event") == "fcm_bundle_candidate"
+        ),
+        "notification_callbacks": sum(
+            1 for event in notifications if isinstance(event, dict)
+            and event.get("event") == "notification_posted"
+        ),
+        "synthetic_payload_observations": int(isinstance(injection, dict)),
+    }
 
     model = {
         "model_schema_version": MODEL_SCHEMA_VERSION,
         "run_id": result.get("run_id"),
         "evidence_origin": run.get("fixture_origin") or "original",
-        "app": {
-            "name": run.get("app_name") or (static or {}).get("app_name"),
-            "package": run.get("package"),
-            "version": env.get("app_version"),
-        },
+        "app": run_app_identity(run, static),
         "experiment": {
             "date": run.get("observation_started_at") or run.get("started_at"),
             "scenario": (inputs or {}).get("scenario") or run.get("scenario"),
+            "experiment_type": run.get("experiment_type", "messaging"),
             "delivery_mode": result.get("delivery_mode"),
+            "synthetic_variant": result.get("synthetic_variant"),
+            "controlled_sender_mode": (receipt or {}).get("sender_mode") if isinstance(receipt, dict) else None,
             "requested_app_state": run.get("app_state_requested") or run.get("app_state"),
             "observed_app_state": sorted({s.get("state") for s in states if isinstance(s, dict)}) or None,
             "app_state_verified": run.get("app_state_verified"),
@@ -577,6 +608,7 @@ def build_run_model(run_dir, static_path=None, inputs_path=None, annotations_pat
             "status": (result.get("metadata_validation") or {}).get("status", "not_validated"),
             "verified_fields": (result.get("metadata_validation") or {}).get("verified_metadata_fields", []),
             "tested_fields": (result.get("metadata_validation") or {}).get("tested_fields"),
+            "verified_field_semantics": (result.get("metadata_validation") or {}).get("verified_field_semantics", {}),
         },
         "notifications": _notifications(result, notifications, safe_values),
         "why_it_matters": _why(result, findings),
@@ -586,6 +618,9 @@ def build_run_model(run_dir, static_path=None, inputs_path=None, annotations_pat
         "recommendations": _recommendations(result, findings),
         "limitations": list(dict.fromkeys(result.get("limitations") or result.get("notes") or [])),
         "notification_window": result.get("notification_window"),
+        "observation_counts": observation_counts,
+        "correlated_payloads": result.get("correlated_payloads"),
+        "exact_cross_source_matches": (result.get("instrumentation_coverage") or {}).get("exact_cross_source_matches"),
         "static": static_detail(static) if static else None,
         "static_dynamic": compare_static_dynamic(static, run, result, fcm) if static else None,
         "technical": {
@@ -665,20 +700,55 @@ def shareable_model(model):
             "category_label": group["category_label"],
             "fields": [{
                 "name": f["name"],
+                "description": f.get("description"),
                 "status": f["status"],
                 "status_label": f["status_label"],
                 "explanation": f["explanation"],
                 "technical_payload_fields": f["technical_payload_fields"],
                 "technical_notification_fields": f["technical_notification_fields"],
+                "synthetic_input_field": f.get("synthetic_input_field"),
                 "correlation_basis": f["correlation_basis"],
                 "evidence_counts": f["evidence_counts"],
                 "evidence_refs": _share_refs(f["evidence_refs"]),
+                "verification_artifact": f.get("verification_artifact"),
             } for f in group["fields"]],
         })
     static = model.get("static")
+    classifications = []
+    private = model.get("private") or {}
+    for item in private.get("field_classification", []):
+        refs = []
+        path = item.get("field_path", [])
+        for located in private.get("fcm_records", []):
+            record = located.get("record") or {}
+            value = (record.get("payload") or {}).get("extras")
+            current = value
+            try:
+                for part in path:
+                    current = current[part]
+            except (KeyError, IndexError, TypeError):
+                continue
+            refs.append({
+                "source_file": located.get("source_file"),
+                "line_number": located.get("line_number"),
+                "boundary": record.get("instrumentation_boundary"),
+                "event": record.get("event"),
+            })
+        classifications.append({
+            "field_path": list(path),
+            "suggested_meaning": item.get("suggested_meaning"),
+            "semantic_category": item.get("semantic_category"),
+            "evidence_status": item.get("evidence_status"),
+            "observed_in": dict(item.get("observed_in") or {}),
+            "evidence_refs": refs,
+        })
     return {
         "model_schema_version": model["model_schema_version"],
         "report_kind": "shareable",
+        "attempt": {
+            key: model["attempt"].get(key)
+            for key in ("status", "stage", "next_action")
+        } if model.get("attempt") else None,
         "sharing_note": "Intended for sharing after researcher review. Redaction is conservative but not a guarantee of anonymity.",
         "run_id": model["run_id"],
         "evidence_origin": model["evidence_origin"],
@@ -686,7 +756,10 @@ def shareable_model(model):
         "experiment": {
             "date": exp["date"],
             "scenario": exp["scenario"],
+            "experiment_type": exp.get("experiment_type", "messaging"),
             "delivery_mode": exp["delivery_mode"],
+            "synthetic_variant": exp["synthetic_variant"],
+            "controlled_sender_mode": exp["controlled_sender_mode"],
             "requested_app_state": exp["requested_app_state"],
             "observed_app_state": exp["observed_app_state"],
             "app_state_verified": exp["app_state_verified"],
@@ -713,10 +786,15 @@ def shareable_model(model):
         "control": dict(model["control"]) if model["control"] else None,
         "flow": [dict(s) for s in model["flow"]],
         "findings": findings,
+        "observation_counts": dict(model.get("observation_counts") or {}),
+        "correlated_payloads": model["correlated_payloads"],
+        "exact_cross_source_matches": model["exact_cross_source_matches"],
+        "field_classification": classifications,
         "metadata": {
             "status": model["metadata"]["status"],
             "verified_fields": list(model["metadata"]["verified_fields"]),
             "tested_fields": model["metadata"]["tested_fields"],
+            "verified_field_semantics": dict(model["metadata"]["verified_field_semantics"]),
         },
         "notifications": [{
             "source_file": n["source_file"],
@@ -731,17 +809,7 @@ def shareable_model(model):
         "recommendations": [dict(r) for r in model["recommendations"]],
         "limitations": list(model["limitations"]),
         "notification_window": dict(model["notification_window"]) if model["notification_window"] else None,
-        "static": {
-            "package": static["package"],
-            "app_version": static["app_version"],
-            "base_apk_sha256": static["base_apk_sha256"],
-            "handler_classes": static["handler_classes"],
-            "candidate_count": static["candidate_count"],
-            "keys": static["keys"],
-            "decryption_detected": static["decryption_detected"],
-            "network_call_in_handler": static["network_call_in_handler"],
-            "limitations": static["limitations"],
-        } if static else None,
+        "static": {"report": "static_report.html", "available": bool(static)} if static else None,
         "static_dynamic": model.get("static_dynamic"),
         "technical": {k: model["technical"][k] for k in (
             "run_id", "app_version", "base_apk_sha256", "apk_set_sha256", "android_api",

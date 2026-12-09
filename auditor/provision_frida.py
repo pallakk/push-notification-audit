@@ -8,6 +8,7 @@ import re
 import shutil
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 
 import frida
@@ -20,7 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 RELEASES = {
     ("17.24.3", "x86_64"):
-        "44aead87103ab9738771e5eff659640fb6bf566fe83b8629444c1be99f87ce68"
+        "44aead87103ab9738771e5eff659640fb6bf566fe83b8629444c1be99f87ce68",
+    ("17.24.3", "arm64"):
+        "a56beefc862e5cc6d02ba9a6203cc98057839c2097a62f8eaba867eb537b6d12",
 }
 
 
@@ -102,7 +105,7 @@ def obtain_server(version, abi):
             f"download/{version}/{filename}.xz"
         )
 
-        temporary = archive.with_suffix(".part")
+        temporary = archive.with_suffix(f".{uuid.uuid4().hex}.part")
 
         print("[DOWNLOAD]", filename, flush=True)
 
@@ -137,7 +140,7 @@ def obtain_server(version, abi):
 
     print("[PASS] Official release checksum verified", flush=True)
 
-    temporary = binary.with_suffix(".tmp")
+    temporary = binary.with_suffix(f".{uuid.uuid4().hex}.tmp")
 
     try:
         with lzma.open(archive, "rb") as source:

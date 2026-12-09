@@ -6,6 +6,14 @@ from .device import AuditError
 from .listener import APP, COMPONENT
 
 
+class OnboardingBlocked(AuditError):
+    """Researcher stopped because the app could not be prepared."""
+
+
+class OnboardingCancelled(AuditError):
+    """Researcher stopped before enabling collection."""
+
+
 def notification_permission(output):
     """Read the target's runtime permission for Android user 0."""
     user_zero = re.search(r"(?ms)^\s*User 0:.*?(?=^\s*User \d+:|\Z)", output)
@@ -27,11 +35,17 @@ def onboard(device, package):
     print("[APP] Android permission checks do not verify FCM registration.")
     while True:
         try:
-            choice = input("[APP] Enter to check readiness, S for notification settings, C to cancel: ").strip().lower()
+            choice = input("[APP] Enter to check readiness, S for settings, B if blocked, C to cancel: ").strip().lower()
         except (EOFError, KeyboardInterrupt) as exc:
-            raise AuditError("Onboarding cancelled before observation") from exc
+            raise OnboardingCancelled("Onboarding cancelled before observation") from exc
         if choice == "c":
-            raise AuditError("Onboarding cancelled before observation")
+            raise OnboardingCancelled("Onboarding cancelled before observation")
+        if choice == "b":
+            try:
+                reason = input("[APP] Blocking issue (omit account details, optional): ").strip()
+            except (EOFError, KeyboardInterrupt):
+                reason = ""
+            raise OnboardingBlocked(reason or "Researcher reported an onboarding barrier")
         if choice == "s":
             device.shell(
                 "am start -a android.settings.APP_NOTIFICATION_SETTINGS "

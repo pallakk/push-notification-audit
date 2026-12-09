@@ -317,6 +317,28 @@ def match_run(run_dir: Path, inputs_path=None) -> dict:
             result = evaluate_controlled(
                 run, receipt, fcm, notifications
             )
+        elif run.get("experiment_type") == "exploratory":
+            result = evaluate_generalized(
+                run, fcm, notifications,
+                {"sensitive_fields": {}, "expected_metadata": {}},
+            )
+            result.pop("_correlated_payload_events", None)
+            result["correlation_method"] = "exploratory_payload_capture"
+            result["exploratory"] = True
+            result["problems"] = [
+                problem for problem in result.get("problems", [])
+                if problem != "No SDK payload correlated by a distinctive or corroborated value"
+            ]
+            if not result.get("correlated_payloads"):
+                result["problems"].append(
+                    "No primary Firebase payload was captured during exploratory observation"
+                )
+            result["problems"].append(
+                "Exploratory capture has no experimental values; heuristic labels are unverified candidates"
+            )
+            result["limitations"].append(
+                "Heuristic field labels identify candidates only; no experimental values were verified."
+            )
         elif inputs is not None:
             result = evaluate_generalized(
                 run, fcm, notifications, inputs
@@ -331,9 +353,13 @@ def match_run(run_dir: Path, inputs_path=None) -> dict:
             expected.update(inputs["expected_metadata"])
 
             if expected:
-                result["metadata_validation"] = verify_expected_metadata(
-                    expected, correlated
-                )
+                metadata = verify_expected_metadata(expected, correlated)
+                metadata["verification_artifacts"] = {
+                    name: ("experiment_inputs" if name in inputs["expected_metadata"]
+                           else "metadata_validation.json")
+                    for name in metadata["verified_metadata_fields"]
+                }
+                result["metadata_validation"] = metadata
             else:
                 result["metadata_validation"] = {"status": "not_validated"}
 
@@ -389,10 +415,15 @@ def match_run(run_dir: Path, inputs_path=None) -> dict:
                     # verification levels and observed field paths.
                     general = verify_expected_metadata(
                         discord_expected_metadata(validation),
-                        [{"payload": {"extras": s}} for s in snapshots],
+                        [s.event for s in snapshots],
                     )
                     metadata["verification_levels"] = general["verification_levels"]
                     metadata["observed_paths"] = general["observed_paths"]
+                    metadata["evidence_refs"] = general["evidence_refs"]
+                    metadata["verification_artifacts"] = {
+                        name: "metadata_validation.json"
+                        for name in metadata["verified_metadata_fields"]
+                    }
 
                     result["metadata_validation"] = metadata
 

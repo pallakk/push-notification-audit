@@ -4,12 +4,7 @@ import re
 from datetime import datetime
 
 from .contract import SCHEMA_VERSION
-
-
-RECEIVE_ACTIONS = {
-    "com.google.android.c2dm.intent.RECEIVE",
-    "com.google.firebase.messaging.RECEIVE_DIRECT_BOOT"
-}
+from .instrumentation import RECEIVE_ACTIONS, is_primary_firebase_observation
 
 
 def normalize_fcm_id(value):
@@ -132,15 +127,11 @@ def correlate_controlled(run, receipt, events):
         if event.get("delivery_mode") != "live":
             continue
 
-        if event.get("instrumentation_source") != "firebase_sdk_handle_intent":
-            continue
-
         payload = event.get("payload")
 
-        if not isinstance(payload, dict):
-            continue
-
-        if payload.get("action") not in RECEIVE_ACTIONS:
+        if not is_primary_firebase_observation(
+            event.get("instrumentation_source"), payload
+        ):
             continue
 
         extras = payload.get("extras")
@@ -149,7 +140,7 @@ def correlate_controlled(run, receipt, events):
             continue
 
         observed_id = normalize_fcm_id(
-            extras.get("google.message_id")
+            extras.get("google.message_id") or payload.get("message_id")
         )
 
         if observed_id != expected_id:

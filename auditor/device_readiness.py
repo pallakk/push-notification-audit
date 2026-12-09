@@ -24,6 +24,11 @@ def assess_device(device, name):
         return {"identity": str(exc)}
     if device.shell("getprop sys.boot_completed") != "1":
         return {"boot": "Wait for Android to finish booting"}
+    display = device.shell("wm size", timeout=5, check=False)
+    if "Physical size:" not in display or not device.shell(
+        "pidof com.android.systemui", check=False, timeout=5
+    ):
+        return {"system_ui": "Android display services are unavailable. Wait for System UI, then check startup logs."}
 
     api = device.shell("getprop ro.build.version.sdk")
     abi = device.shell("getprop ro.product.cpu.abi")
@@ -36,7 +41,7 @@ def assess_device(device, name):
         checks["google_services"] = "Google Play services unavailable"
     if device.shell("id -u") != "0":
         debuggable = device.shell("getprop ro.debuggable") == "1"
-        checks["root"] = (
+        checks["root_initialization" if debuggable else "root"] = (
             "ADB is not root; image is debuggable (root capability unverified)"
             if debuggable else "ADB is not root and image is not debuggable"
         )
@@ -76,6 +81,7 @@ def assess_device(device, name):
 def repair_plan(checks):
     """Return supported actions only when all observed failures have a repair."""
     repairs = {
+        "root_initialization": "initialize_root",
         "frida_missing": "provision_frida",
         "frida_stopped": "provision_frida",
         "listener_permission": "grant_listener_access",
@@ -83,6 +89,22 @@ def repair_plan(checks):
     if checks.keys() - repairs.keys():
         return []
     return list(dict.fromkeys(action for issue, action in repairs.items() if issue in checks))
+
+
+def initialize_root(device, name):
+    """Restart adbd only after rechecking the selected managed image."""
+    config = verify_managed_identity(device, name)
+    api = device.shell("getprop ro.build.version.sdk")
+    abi = device.shell("getprop ro.product.cpu.abi")
+    if (api not in {"30", "34"} or api != str(config.get("android_api"))
+            or abi != "x86_64" or abi != config.get("abi")
+            or device.shell("getprop ro.debuggable") != "1"):
+        raise AuditError("Root repair requires the verified, supported debuggable AVD image")
+    device.text("root", timeout=30)
+    device.text("wait-for-device", timeout=45)
+    verify_managed_identity(device, name)
+    if device.shell("id -u") != "0":
+        raise AuditError("ADB root initialization failed. Check the managed Google APIs image.")
 
 
 def repair_device(device, name):
@@ -98,7 +120,9 @@ def repair_device(device, name):
             attempted.add(action)
             print(f"[REPAIR] {action}", flush=True)
             verify_managed_identity(device, name)
-            if action == "provision_frida":
+            if action == "initialize_root":
+                initialize_root(device, name)
+            elif action == "provision_frida":
                 provision(device, name)
             else:
                 device.shell(f"cmd notification allow_listener {COMPONENT} 0")

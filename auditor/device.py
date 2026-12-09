@@ -35,9 +35,11 @@ def find_adb(explicit=None):
     raise AuditError('ADB not found; pass --adb with the full executable path.')
 
 class Device:
+    serial_pattern = r'emulator-\d+'
+
     def __init__(self, serial, adb=None):
-        if not re.fullmatch(r'emulator-\d+', serial):
-            raise AuditError('This prototype accepts dedicated Android emulators only.')
+        if not re.fullmatch(self.serial_pattern, serial or ""):
+            raise AuditError('Select a valid ADB serial for the requested device type.')
         self.serial = serial
         self.adb = find_adb(adb)
 
@@ -57,10 +59,41 @@ class Device:
     def shell(self, command, **kwargs):
         return self.text('shell', command, **kwargs)
 
+    def check_observation_connection(self):
+        """Stop a measurement when the selected Android device disappears."""
+        try:
+            if self.text("get-state", timeout=5) == "device":
+                return
+        except AuditError as exc:
+            raise AuditError("Selected Android device became unreachable during observation") from exc
+        raise AuditError("Selected Android device disconnected during observation")
+
     def pid(self, package):
+        """Return one process for compatibility; use pids() for all app processes."""
+        processes = self.pids(package)
+        return processes[0] if processes else None
+
+    def pids(self, package):
+        """Discover the app and its named secondary processes on this serial."""
         validate_package(package)
-        p = self.shell(f'pidof {package}', check=False).split()
-        return int(p[0]) if len(p) == 1 and p[0].isdigit() else None
+        listing = self.shell('ps -A -o PID,NAME', check=False, timeout=8)
+        lines = listing.splitlines()
+        header = lines[0].split() if lines else []
+        pid_index = next((i for i, name in enumerate(header) if name.upper() == 'PID'), None)
+        name_index = next((i for i, name in enumerate(header) if name.upper() in {'NAME', 'CMD'}), None)
+        processes = set()
+        if pid_index is not None and name_index is not None:
+            for line in lines[1:]:
+                columns = line.split()
+                if max(pid_index, name_index) >= len(columns):
+                    continue
+                name = columns[name_index]
+                if (name == package or name.startswith(package + ':')) and columns[pid_index].isdigit():
+                    processes.add(int(columns[pid_index]))
+        if not processes:
+            fallback = self.shell(f'pidof {package}', check=False).split()
+            processes.update(int(value) for value in fallback if value.isdigit())
+        return sorted(processes)
 
     def launch(self, package):
         validate_package(package)
@@ -116,7 +149,10 @@ class Device:
                 raise AuditError('Frida server did not start; inspect /data/local/tmp/frida-server.log.')
         fdevice = frida.get_device(self.serial, timeout=10)
         fdevice.enumerate_processes()
-        return {'device': self.serial, 'android_api': int(api), 'abi': abi, 'abis': abis.split(','),
+        return {'device': self.serial, 'device_type': 'emulator', 'root_mechanism': 'adb_root',
+                'android_api': int(api), 'abi': abi, 'abis': abis.split(','),
+                'android_version': self.shell('getprop ro.build.version.release'),
+                'instrumentation_capabilities': ['sdk_process_attach', 'notification_listener'],
                 'fingerprint': self.shell('getprop ro.build.fingerprint'), 'package': package,
                 'app_version': version.group(1).strip() if version else None,
                 'app_version_code': version_code.group(1) if version_code else None,

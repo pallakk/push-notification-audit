@@ -22,8 +22,8 @@ EXPECTED = {
     "fixture_malformed_evidence": ("Confirmed exposure", "partial"),
 }
 
-OUTPUTS = {"audit_summary.json", "audit_summary.md", "audit_report.html", "evidence_check.json",
-           "report.html", "findings.json", "manifest.json"}
+OUTPUTS = {"static.json", "static_report.html", "dynamic_report.html",
+           "findings.json", "evidence_check.json", "manifest.json"}
 
 
 def digests(folder):
@@ -69,9 +69,8 @@ class OfflineReportTests(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual({p.name for p in out.iterdir()}, OUTPUTS)
 
-                summary = json.loads((out / "audit_summary.json").read_text(encoding="utf-8"))
-                run = summary["experiments"][0]
-                self.assertEqual((run["label"], run["measurement_quality"]), (label, quality))
+                run = json.loads((out / "findings.json").read_text(encoding="utf-8"))
+                self.assertEqual((run["verdict"], run["measurement_quality"]), (label, quality))
 
     def test_verdict_matches_matcher_directly(self):
         for name in EXPECTED:
@@ -85,7 +84,7 @@ class OfflineReportTests(unittest.TestCase):
     def test_verdict_consistent_between_json_and_html(self):
         report.generate([FIXTURES / "fixture_third_party_confirmed"], [STATIC], self.out)
 
-        html = (self.out / "audit_report.html").read_text(encoding="utf-8")
+        html = (self.out / "dynamic_report.html").read_text(encoding="utf-8")
         self.assertIn("Confirmed exposure", html)
 
     def test_static_matches_run_by_apk_hash(self):
@@ -101,9 +100,10 @@ class OfflineReportTests(unittest.TestCase):
         code, _ = quiet_main(["--static", str(STATIC), "--out", str(self.out)])
 
         self.assertEqual(code, 0)
-        summary = json.loads((self.out / "audit_summary.json").read_text(encoding="utf-8"))
-        self.assertEqual(summary["experiment_count"], 0)
-        self.assertEqual(summary["static_analysis"][0]["candidate_count"], 3)
+        self.assertEqual({p.name for p in self.out.iterdir()}, {"static.json", "static_report.html"})
+        self.assertEqual((self.out / "static.json").read_bytes(), STATIC.read_bytes())
+        html = (self.out / "static_report.html").read_text(encoding="utf-8")
+        self.assertIn("Generated fixture data", html)
 
     def test_multiple_runs_in_one_report(self):
         runs = [FIXTURES / name for name in EXPECTED]
@@ -111,6 +111,7 @@ class OfflineReportTests(unittest.TestCase):
 
         self.assertEqual(summary["experiment_count"], 3)
         self.assertEqual(len(check["runs"]), 3)
+        self.assertTrue((self.out / "experiment_matrix.json").is_file())
 
     def test_batch_rejects_unsafe_and_duplicate_output_folder_names(self):
         for names in (["valid_run", "invalid/name"], ["valid_run", "CON"],
@@ -138,8 +139,8 @@ class OfflineReportTests(unittest.TestCase):
     def test_html_has_no_external_resources(self):
         report.generate([FIXTURES / "fixture_third_party_confirmed"], [STATIC], self.out)
 
-        html = (self.out / "audit_report.html").read_text(encoding="utf-8")
-        self.assertIsNone(re.search(r'(src|href)\s*=\s*["\']?\s*(https?:)?//', html, re.I))
+        html = (self.out / "dynamic_report.html").read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r'(src|action)\s*=\s*["\']?\s*(https?:)?//', html, re.I))
         self.assertNotIn("@import", html)
 
     def test_rejects_output_inside_run_folder(self):

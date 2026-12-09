@@ -2,22 +2,62 @@
 import json
 import threading
 import time
-from .device import HOOK
+from .device import HOOK, AuditError
 
 PREFIX = '[FRIDA FCM SDK] '
 BUNDLE_PREFIX = '[FRIDA FCM BUNDLE] '
+STATUS_PREFIX = '[FRIDA HOOK STATUS] '
+PRIMARY_SOURCES = {
+    'firebase_sdk_handle_intent',
+    'firebase_sdk_on_message_received',
+}
+
+
+def event_for_payload(payload):
+    """Preserve callback captures as payloads even without an Intent action."""
+    source = payload.get('instrumentation_source')
+    action = payload.get('action')
+    if action in ('com.google.android.c2dm.intent.RECEIVE',
+                  'com.google.firebase.messaging.RECEIVE_DIRECT_BOOT'):
+        return 'fcm_payload'
+    if source == 'firebase_sdk_on_message_received' and payload.get('message_id'):
+        return 'fcm_payload'
+    return 'fcm_sdk_intent'
 
 class Collector:
-    def __init__(self, device, package, marker, events, *, hook_timeout=20):
+    def __init__(self, device, package, marker, events, *, hook_timeout=20,
+                 handler_classes=()):
         self.device = device
         self.package = package
         self.marker = marker
         self.events = events
         self.hook_timeout = hook_timeout
+        self.handler_classes = tuple(handler_classes)
+        self.unavailable_hooks = set()
+        self.hook_status_lock = threading.Lock()
         self.stop = threading.Event()
         self.ready = threading.Event()
         self.hook_pid = None
+        self.hook_pids = set()
         self.thread = None
+
+    def record_hook_status(self, record):
+        """Cache deterministic API mismatches across collector reconnects."""
+        with self.hook_status_lock:
+            self._record_hook_status(record)
+
+    def _record_hook_status(self, record):
+        reason = record.get('reason')
+        class_name = str(record.get('class_name', ''))
+        if (record.get('status') == 'unavailable'
+                and reason in {'method_unavailable', 'signature_unavailable'}):
+            self.unavailable_hooks.add('|'.join((
+                class_name, str(record.get('method_name', '')),
+                str(record.get('argument_type', '')),
+            )))
+        elif (record.get('status') == 'unavailable' and reason == 'class_unavailable'
+              and class_name == 'com.google.firebase.messaging.FirebaseMessagingService'):
+            self.unavailable_hooks.add('|'.join((class_name, '*', '*')))
 
     def start(self):
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -30,8 +70,38 @@ class Collector:
         return self.thread is None or not self.thread.is_alive()
 
     def _run(self):
+        workers = {}
+        process_gap = False
+        while not self.stop.is_set():
+            try:
+                pids = self.device.pids(self.package)
+            except (AuditError, OSError) as exc:
+                self.events.emit('process_discovery_error', error=str(exc))
+                pids = []
+            if not pids and not process_gap:
+                self.events.emit('coverage_gap', reason='target application has no discoverable process')
+                process_gap = True
+            elif pids and process_gap:
+                self.events.emit('coverage_restored', pids=pids)
+                process_gap = False
+            for pid in pids:
+                self.events.emit('process_discovered', pid=pid)
+                worker = workers.get(pid)
+                if worker is None or not worker.is_alive():
+                    worker = threading.Thread(
+                        target=self._run_process, args=(pid,), daemon=True,
+                        name=f'fcm-frida-{pid}')
+                    workers[pid] = worker
+                    worker.start()
+            self.stop.wait(1)
+        for worker in workers.values():
+            worker.join(timeout=30)
+
+    def _run_process(self, pid):
         import frida
-        source = HOOK.read_text(encoding='utf-8')
+        source = (HOOK.read_text(encoding='utf-8')
+                  .replace('__STATIC_HANDLER_CLASSES__', json.dumps(self.handler_classes))
+                  .replace('__DISABLED_HOOKS__', json.dumps(sorted(self.unavailable_hooks))))
         gap_open = False
         def gap(reason):
             nonlocal gap_open
@@ -41,27 +111,28 @@ class Collector:
         while not self.stop.is_set():
             session = None
             script = None
+            process_ready = threading.Event()
             detached = threading.Event()
             hook_failed = threading.Event()
             detach_reason = []
             try:
-                pid = self.device.pid(self.package)
-                if pid is None:
-                    gap('target main process not running')
-                    self.stop.wait(2)
-                    continue
+                if pid not in self.device.pids(self.package):
+                    gap(f'target process {pid} is no longer running')
+                    return
                 fd = frida.get_device(self.device.serial, timeout=5)
                 session = fd.attach(pid)
                 def on_detach(reason, *args):
                     detach_reason.append(str(reason))
                     detached.set()
-                    self.ready.clear()
+                    self.hook_pids.discard(pid)
+                    self.ready.set() if self.hook_pids else self.ready.clear()
                 session.on('detached', on_detach)
                 def on_message(message, data=None):
                     if message.get('type') == 'error':
                         self.events.emit('script_error', error=message.get('description'), pid=pid)
                         hook_failed.set()
-                        self.ready.clear()
+                        self.hook_pids.discard(pid)
+                        self.ready.set() if self.hook_pids else self.ready.clear()
                 def on_log(level, message):
                     if message.startswith(PREFIX):
                         try:
@@ -74,17 +145,19 @@ class Collector:
                                 if isinstance(value, dict): return any(contains(x) for x in value.values())
                                 if isinstance(value, list): return any(contains(x) for x in value)
                                 return False
-                            action = payload.get('action')
-                            event = 'fcm_payload' if action in ('com.google.android.c2dm.intent.RECEIVE', 'com.google.firebase.messaging.RECEIVE_DIRECT_BOOT') else 'fcm_sdk_intent'
+                            instrumentation_source = payload.get('instrumentation_source')
+                            event = event_for_payload(payload)
                             self.events.emit(event, pid=pid, payload=payload,
                                              delivery_mode='live',
-                                             instrumentation_source='firebase_sdk_handle_intent',
+                                             instrumentation_source=instrumentation_source,
+                                             instrumentation_boundary=payload.get('instrumentation_boundary'),
                                              marker_found=contains(payload) if self.marker else None)
                             print(f'[FCM] Observed {event} (saved locally)', flush=True)
                         except Exception as e:
                             self.events.emit('parse_error', error=str(e), pid=pid)
                             hook_failed.set()
-                            self.ready.clear()
+                            self.hook_pids.discard(pid)
+                            self.ready.set() if self.hook_pids else self.ready.clear()
                     elif message.startswith(BUNDLE_PREFIX):
                         try:
                             payload = json.loads(
@@ -116,6 +189,26 @@ class Collector:
                             'bundle_hook_ready', pid=pid
                         )
 
+                    elif message.startswith(STATUS_PREFIX):
+                        try:
+                            record = json.loads(message[len(STATUS_PREFIX):])
+                            self.record_hook_status(record)
+                            self.events.emit('instrumentation_hook_status', pid=pid,
+                                             **record)
+                            if record.get('status') == 'initialized':
+                                self.events.emit('instrumentation_capabilities', pid=pid,
+                                                 **record)
+                        except (TypeError, ValueError) as e:
+                            self.events.emit('parse_error', error=str(e), pid=pid)
+
+                    elif message == '[FRIDA INSTRUMENTATION READY]':
+                        self.events.emit('hook_ready', pid=pid)
+                        self.hook_pids.add(pid)
+                        process_ready.set()
+                        self.hook_pid = pid
+                        self.ready.set()
+                        print(f'[FRIDA] Instrumentation initialized (PID {pid})', flush=True)
+
                         print(
                             '[FRIDA] Secondary bundle hook ready',
                             flush=True
@@ -141,25 +234,21 @@ class Collector:
                             pid=pid
                         )
 
-                    elif 'hook installed' in message and not (detached.is_set() or hook_failed.is_set()):
-                        self.events.emit('hook_ready', pid=pid)
-                        self.hook_pid = pid
-                        self.ready.set()
-                        print(f'[FRIDA] Hook ready (PID {pid})', flush=True)
                     elif '[FRIDA SDK ERROR]' in message:
                         self.events.emit('hook_error', error=message, pid=pid)
                         hook_failed.set()
-                        self.ready.clear()
+                        self.hook_pids.discard(pid)
+                        self.ready.set() if self.hook_pids else self.ready.clear()
                 script = session.create_script(source)
                 script.set_log_handler(on_log)
                 script.on('message', on_message)
                 script.load()
                 end = time.monotonic() + self.hook_timeout
-                while not self.ready.is_set():
+                while not process_ready.is_set():
                     if self.stop.is_set() or detached.is_set() or hook_failed.is_set() or time.monotonic() >= end:
                         break
                     self.stop.wait(.2)
-                if not self.ready.is_set():
+                if not process_ready.is_set():
                     if not self.stop.is_set():
                         gap('hook failed to initialize or process detached')
                     continue
@@ -175,8 +264,10 @@ class Collector:
                     self.events.emit('attach_error', error=str(e))
                     gap(e)
             finally:
-                self.ready.clear()
-                self.hook_pid = None
+                self.hook_pids.discard(pid)
+                if self.hook_pid == pid:
+                    self.hook_pid = next(iter(self.hook_pids), None)
+                self.ready.set() if self.hook_pids else self.ready.clear()
                 if script:
                     try: script.unload()
                     except Exception: pass

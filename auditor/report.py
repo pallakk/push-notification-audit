@@ -12,12 +12,11 @@ Usage (from the repository root):
 
 Outputs, written to --out (per-run files go in --out/<run_id>/ when
 several runs are given):
-    report.html            readable, shareable privacy report
+    static_report.html    standalone APK analysis (with static.json)
+    dynamic_report.html   shareable runtime experiment report
     findings.json          shareable report model (allowlisted, value-redacted)
     developer_report.html  PRIVATE evidence inspector, only with --private
-    audit_summary.json     machine-readable summary (same format as the live audit)
-    audit_summary.md       markdown summary
-    audit_report.html      legacy v0.1 HTML report (kept for compatibility)
+    experiment_matrix.json multi-run or multi-static aggregate only
     evidence_check.json    which evidence files were found and which records were unreadable
     manifest.json          SHA-256 checksums of the evidence used (shareable)
     manifest_private.json  detailed manifest with local paths, only with --private
@@ -38,15 +37,17 @@ Exit codes: 0 report written, 2 the inputs could not be used.
 import argparse
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 
 from auditor.evidence import load_run
+from auditor.file_inventory import inspection_command, inventory
 from auditor.developer_report import render_developer
 from auditor.html_report import html_report
 from auditor.readable_report import render_readable
 from auditor.report_model import build_run_model, shareable_model
-from auditor.summary import build_summary, markdown_report
+from auditor.summary import build_summary
 from auditor.campaign import (
     CampaignError, EXPERIMENT_COLUMNS, FINDING_COLUMNS, build_campaign,
     load_campaign, render_campaign, to_csv,
@@ -184,9 +185,6 @@ def generate(run_paths, static_paths, out, *, inputs_path=None,
 
     folders = run_output_folders(out, models) if len(models) > 1 else [out] * len(models)
 
-    # The HTML report shows planted test values only for a single run.
-    run_metadata = loaded[0].run if len(loaded) == 1 else None
-
     evidence_check = {
         "evidence_check_schema_version": EVIDENCE_CHECK_SCHEMA_VERSION,
         "runs": [evidence.summary() for evidence in loaded],
@@ -195,41 +193,79 @@ def generate(run_paths, static_paths, out, *, inputs_path=None,
 
     out.mkdir(parents=True, exist_ok=True)
 
-    (out / "audit_summary.json").write_text(
-        json.dumps(summary, indent=2), encoding="utf-8"
-    )
-    (out / "audit_summary.md").write_text(
-        markdown_report(summary), encoding="utf-8"
-    )
-    (out / "audit_report.html").write_text(
-        html_report(summary, run_metadata), encoding="utf-8"
-    )
-    (out / "evidence_check.json").write_text(
-        json.dumps(evidence_check, indent=2), encoding="utf-8"
-    )
+    if not run_paths:
+        if len(static_paths) == 1:
+            write_static_report(out, stage_static_input(out, static_paths[0]))
+        else:
+            (out / "static_report.html").write_text(html_report(summary), encoding="utf-8")
+    if len(run_paths) > 1 or len(static_paths) > 1:
+        (out / "experiment_matrix.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    if len(run_paths) > 1:
+        (out / "evidence_check.json").write_text(json.dumps(evidence_check, indent=2), encoding="utf-8")
 
     for path, evidence, model, folder in zip(run_paths, loaded, models, folders):
         write_run_outputs(folder, path, model, _static_for(evidence, static_paths),
-                          inputs_path, annotations_path, private)
+                          inputs_path, annotations_path, private,
+                          evidence_check_path=out / "evidence_check.json" if len(run_paths) > 1 else None)
 
     return summary, evidence_check
 
 
 def write_run_outputs(folder, run_path, model, static_path, inputs_path,
-                      annotations_path, private):
+                      annotations_path, private, *, evidence_check_path=None, private_dir=None):
     folder.mkdir(parents=True, exist_ok=True)
+    if static_path:
+        static_path = stage_static_input(folder, static_path)
+        write_static_report(folder, static_path)
+    if evidence_check_path is None:
+        (folder / "evidence_check.json").write_text(json.dumps({
+            "evidence_check_schema_version": EVIDENCE_CHECK_SCHEMA_VERSION,
+            "runs": [model["evidence_check"]],
+            "static_inputs": [static_path.name] if static_path else [],
+        }, indent=2), encoding="utf-8")
     share = shareable_model(model)
     (folder / "findings.json").write_text(json.dumps(share, indent=2), encoding="utf-8")
-    (folder / "report.html").write_text(render_readable(share), encoding="utf-8")
     (folder / "manifest.json").write_text(json.dumps(build_manifest(
         run_path, static_path=static_path), indent=2), encoding="utf-8")
     if private:
-        (folder / "developer_report.html").write_text(
+        private_out = Path(private_dir) if private_dir is not None else folder
+        (private_out / "developer_report.html").write_text(
             render_developer(model), encoding="utf-8")
-        (folder / "manifest_private.json").write_text(json.dumps(build_manifest(
+        (private_out / "manifest_private.json").write_text(json.dumps(build_manifest(
             run_path, static_path=static_path, inputs_path=inputs_path,
             annotations_path=annotations_path, private=True), indent=2),
             encoding="utf-8")
+    share["file_inventory"] = inventory(
+        folder, mode=share["experiment"]["delivery_mode"], run_dir=run_path,
+        run_id=share["run_id"], static_path=static_path,
+        inputs_path=inputs_path, evidence_check_path=evidence_check_path,
+        private_dir=private_dir,
+    )
+    share["inspection_command"] = inspection_command(run_path, share["run_id"])
+    dynamic_html = render_readable(share)
+    (folder / "dynamic_report.html").write_text(dynamic_html, encoding="utf-8")
+
+
+def stage_static_input(folder, static_path):
+    """Keep the original static document bytes beside the regenerated report."""
+    target = folder / "static.json"
+    if target.is_symlink():
+        raise ReportInputError("The static output must not point to another file")
+    if target.resolve() != Path(static_path).resolve():
+        shutil.copyfile(static_path, target)
+    return target
+
+
+def write_static_report(folder, static_path):
+    """Write the standalone static methodology report into an output folder."""
+    folder, static_path = Path(folder), Path(static_path)
+    static_summary = build_summary([], [static_path])
+    static_summary["file_inventory"] = inventory(
+        folder, mode="static", static_path=static_path
+    )
+    static_html = html_report(static_summary)
+    (folder / "static_report.html").write_text(static_html, encoding="utf-8")
+    return static_html
 
 
 def generate_campaign(campaign_path, out, *, private=False):
@@ -238,7 +274,8 @@ def generate_campaign(campaign_path, out, *, private=False):
     except CampaignError as exc:
         raise ReportInputError(str(exc)) from exc
     out = Path(out)
-    check_inputs([e["run_path"] for e in campaign["experiments"]],
+    check_inputs([e["run_path"] for e in campaign["experiments"]]
+                 + [path.parent for _, _, path in campaign["attempts"]],
                  [e["static_path"] for e in campaign["experiments"] if e["static_path"]],
                  out)
     models = []
@@ -252,6 +289,11 @@ def generate_campaign(campaign_path, out, *, private=False):
     if runs_output.resolve() != out.resolve() / "runs":
         raise ReportInputError("Campaign run folders must stay under the output directory")
     folders = run_output_folders(runs_output, [model for _, model in models])
+    all_ids = [m["run_id"] for _, m in models] + [
+        record["run_id"] for _, record, _ in campaign["attempts"]
+    ]
+    if None in all_ids or len(set(all_ids)) != len(all_ids):
+        raise ReportInputError("Campaign contains missing or duplicate run IDs")
     data = build_campaign(campaign, models)
 
     out.mkdir(parents=True, exist_ok=True)

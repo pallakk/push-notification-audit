@@ -9,9 +9,8 @@ import re
 from dataclasses import dataclass, field
 
 from .contract import SCHEMA_VERSION
-from .correlation import (
-    RECEIVE_ACTIONS, same_run, scope_notifications, timestamp,
-)
+from .correlation import same_run, scope_notifications, timestamp
+from .instrumentation import is_primary_firebase_observation
 
 PACKAGE_PATTERN = r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+"
 
@@ -97,6 +96,9 @@ def observe_live(run, fcm, notifications):
         problems.append("Collector readiness not established")
     if "hook_ready" not in fcm_kinds:
         problems.append("SDK hook readiness missing")
+    capabilities = [e for e in fcm if e.get("event") == "instrumentation_capabilities"]
+    if capabilities and not any(e.get("primary_hook_available") is True for e in capabilities):
+        problems.append("No supported primary Firebase hook was available")
     if "listener_ready" not in alert_kinds:
         problems.append("Notification listener readiness missing")
     if BAD_EVENTS & (fcm_kinds | alert_kinds):
@@ -122,7 +124,9 @@ def observe_live(run, fcm, notifications):
             continue
         if (
             event.get("delivery_mode") != "live"
-            or event.get("instrumentation_source") != "firebase_sdk_handle_intent"
+            or not is_primary_firebase_observation(
+                event.get("instrumentation_source"), event.get("payload")
+            )
         ):
             problems.append("Unverified payload provenance")
             continue
@@ -136,8 +140,6 @@ def observe_live(run, fcm, notifications):
         payload = event.get("payload")
         if not isinstance(payload, dict):
             problems.append("Malformed SDK payload")
-            continue
-        if payload.get("action") not in RECEIVE_ACTIONS:
             continue
         if not isinstance(payload.get("extras"), dict):
             problems.append("Malformed SDK extras")

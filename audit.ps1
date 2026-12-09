@@ -33,12 +33,48 @@
     [switch]$InstallPrerequisites,
 
     [string]$AppHomepage = "",
-    [string]$ApkSource = ""
+    [string]$ApkSource = "",
+
+    [ValidateSet("emulator", "physical")]
+    [string]$DeviceType = "emulator",
+
+    [string]$Device = "",
+    [switch]$AuthorizePhysical,
+    [switch]$ProvisionPhysical,
+    [string]$ListenerApk = "",
+    [string]$Inputs = "",
+    [switch]$EnterInputs,
+    [switch]$PrivateReport,
+    [switch]$NoPrivateReport,
+    [switch]$Explore,
+    [ValidateSet("messaging", "custom_inputs", "exploratory")]
+    [string]$ExperimentType = "",
+    [ValidateSet("manual", "scheduled", "passive")]
+    [string]$TriggerType = "",
+
+    [ValidateSet("auto", "host", "swiftshader")]
+    [string]$Gpu = "auto",
+
+    [ValidateRange(60, 900)]
+    [int]$BootTimeoutSeconds = 300,
+
+    [ValidateSet(30, 34)]
+    [int]$Api = 34,
+    [ValidateRange(1536, 8192)]
+    [int]$RamMB = 4096,
+    [ValidateRange(2, 8)]
+    [int]$Cores = 4,
+    [ValidateRange(4, 64)]
+    [int]$StorageGB = 8,
+    [string]$Profile = "pixel_5"
 )
 
 $ErrorActionPreference = "Stop"
 
 $Repo = $PSScriptRoot
+$AuditStartedAt = [DateTime]::UtcNow.ToString("o")
+$PreparationStage = "host_preparation"
+$PreparedId = $null
 
 if (
     ([bool]$Apk -and [bool]$Package) -or
@@ -58,11 +94,11 @@ $Python = Join-Path $Repo ".venv\Scripts\python.exe"
 $Arguments = @(
     "-m", "auditor.audit",
     "--mode", $Mode,
-    "--name", $Name,
     "--variant", $Variant,
     "--state", $State
 )
 
+try {
 if ($Apk) {
     $ApkPath = (Resolve-Path -LiteralPath $Apk).Path
     if (-not (Test-Path -LiteralPath $ApkPath -PathType Leaf) -or
@@ -102,10 +138,78 @@ if ($PSBoundParameters.ContainsKey("ObserveSeconds")) {
 if ($Ready) {
     $Arguments += "--ready"
 }
+if ($Inputs) {
+    $Arguments += @("--inputs", (Resolve-Path -LiteralPath $Inputs).Path)
+}
+if ($EnterInputs) {
+    $Arguments += "--enter-inputs"
+}
+if ($PrivateReport) {
+    $Arguments += "--private-report"
+}
+if ($NoPrivateReport) {
+    $Arguments += "--no-private-report"
+}
+if ($Explore) {
+    $Arguments += "--explore"
+}
+if ($ExperimentType) {
+    $Arguments += @("--experiment-type", $ExperimentType)
+}
+if ($TriggerType) {
+    $Arguments += @("--trigger-type", $TriggerType)
+}
 
 $NeedsDevice = ($Mode -ne "static" -or -not $Apk)
 
-if ($NeedsDevice) {
+if ($Apk -and $NeedsDevice) {
+    if (-not (Test-Path $Python) -and -not $NoAutoSetup) {
+        $HostOptions = @{ HostOnly = $true; InstallPrerequisites = [bool]$InstallPrerequisites }
+        if ($SdkRoot) { $HostOptions["SdkRoot"] = $SdkRoot }
+        & "$Repo\setup.ps1" @HostOptions
+    }
+    if (Test-Path $Python) {
+        Push-Location $Repo
+        try {
+            $RuntimeFiles = (& $Python -m auditor.host_readiness --runtime-files) | ConvertFrom-Json
+            if ($RuntimeFiles.python_dependencies.status -ne "ready" -and -not $NoAutoSetup) {
+                & "$Repo\scripts\bootstrap_host.ps1" -PythonExe $Python -PythonDependenciesOnly
+            }
+            $PreparationStage = "compatibility"
+            $PreparedOutput = & $Python @Arguments --prepare-only
+            $PrepareStatus = $LASTEXITCODE
+            $PreparedOutput | Write-Host
+            if ($PrepareStatus -ne 0) { exit $PrepareStatus }
+            $PreparedId = ($PreparedOutput | Where-Object { $_ -match '^\[ATTEMPT\] ' }) -replace '^\[ATTEMPT\] ', ''
+            if ("$PreparedId" -notmatch '^\d{8}T\d{6}Z_[a-f0-9]{10}$') {
+                throw "The APK analysis did not produce a prepared attempt ID."
+            }
+            $PreparedRecord = Get-Content -LiteralPath (Join-Path $Repo "results\unified\$PreparedId\attempt.json") -Raw | ConvertFrom-Json
+            $Arguments += @("--resume-attempt", $PreparedId)
+        } finally {
+            Pop-Location
+        }
+    }
+}
+
+if ($DeviceType -eq "physical") {
+    if (-not $Device -or -not $AuthorizePhysical -or $Mode -ne "live") {
+        throw "Physical audits require -Mode live, an explicit USB -Device serial, and -AuthorizePhysical."
+    }
+    $Arguments += @("--device-type", "physical", "--device", $Device, "--authorize-physical")
+    if ($ProvisionPhysical) {
+        $Arguments += "--provision-physical"
+    }
+    if ($ListenerApk) {
+        $Arguments += @("--listener-apk", (Resolve-Path -LiteralPath $ListenerApk).Path)
+    }
+    if ($SdkRoot) {
+        $Arguments += @("--adb", (Join-Path $SdkRoot "platform-tools\adb.exe"))
+    }
+} elseif ($Device -or $AuthorizePhysical -or $ProvisionPhysical -or $ListenerApk) {
+    throw "Physical selection options require -DeviceType physical."
+} elseif ($NeedsDevice) {
+    $PreparationStage = "host_preparation"
 
     if (Test-Path $Python) {
         Push-Location $Repo
@@ -143,27 +247,6 @@ if ($NeedsDevice) {
         }
     }
 
-    if ($Apk -and (Test-Path $Python)) {
-        $PreflightArgs = @("-m", "auditor.apk_preflight", $ApkPath)
-        $ManagedManifest = Join-Path $Repo "tools\avds\$Name.avd\audit-environment.json"
-        if (Test-Path $ManagedManifest) {
-            $Managed = Get-Content -LiteralPath $ManagedManifest -Raw | ConvertFrom-Json
-            $PreflightArgs += @("--api", "$($Managed.android_api)")
-        }
-        if ($Mode -eq "synthetic") {
-            $PreflightArgs += "--synthetic"
-        }
-        Push-Location $Repo
-        try {
-            & $Python @PreflightArgs
-            if ($LASTEXITCODE -ne 0) {
-                throw "APK preflight failed. Review the diagnostic above."
-            }
-        } finally {
-            Pop-Location
-        }
-    }
-
     if (-not $SdkRoot) {
 
         $Manifest = Join-Path $Repo `
@@ -190,6 +273,49 @@ if ($NeedsDevice) {
     }
 
     $Adb = Join-Path $SdkRoot "platform-tools\adb.exe"
+
+    $PreparationStage = "compatibility"
+    $MinimumApi = [int]$PreparedRecord.apk_requirements.min_api
+    if ($PreparedId -and -not $PSBoundParameters.ContainsKey("Name") -and
+        -not $PSBoundParameters.ContainsKey("Port") -and (Test-Path $Python)) {
+        $ChoiceArgs = @("-m", "auditor.environment", "--sdk-root", $SdkRoot, "--choose-managed",
+                        "--minimum-api", "$MinimumApi")
+        if ($PSBoundParameters.ContainsKey("Api")) {
+            $ChoiceArgs += @("--requested-api", "$Api")
+        }
+        foreach ($NativeAbi in $PreparedRecord.apk_requirements.native_abis) {
+            $ChoiceArgs += @("--native-abi", "$NativeAbi")
+        }
+        Push-Location $Repo
+        try {
+            $Choice = (& $Python @ChoiceArgs) | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or -not $Choice) {
+                throw "No compatible managed emulator could be selected. Review the APK requirements."
+            }
+            $Name = $Choice.name
+            $Api = [int]$Choice.api
+        } finally {
+            Pop-Location
+        }
+    }
+    $ManagedManifest = Join-Path $Repo "tools\avds\$Name.avd\audit-environment.json"
+    if (Test-Path $ManagedManifest) {
+        $Managed = Get-Content -LiteralPath $ManagedManifest -Raw | ConvertFrom-Json
+        $Requested = @{ Api = @($Api, $Managed.android_api); RamMB = @($RamMB, $Managed.ram_mb)
+                        Cores = @($Cores, $Managed.cpu_cores); StorageGB = @($StorageGB, $Managed.storage_gb)
+                        Profile = @($Profile, $Managed.device_profile) }
+        foreach ($Field in $Requested.Keys) {
+            if ($PSBoundParameters.ContainsKey($Field) -and $Requested[$Field][0] -ne $Requested[$Field][1]) {
+                throw "Managed AVD $Name has a different $Field. Choose a new -Name to request different specifications."
+            }
+        }
+        $Api = [int]$Managed.android_api
+    }
+    if ($MinimumApi -gt $Api) {
+        throw "APK requires Android API $MinimumApi and $Name uses API $Api. Choose a compatible managed AVD or an authorized already-rooted ARM64 research phone."
+    }
+    Write-Host "[SELECT] Managed AVD $Name (Android API $Api)"
+    $PreparationStage = "environment"
 
     if (-not $PSBoundParameters.ContainsKey("Port") -and (Test-Path $Python) -and (Test-Path $Adb)) {
         Push-Location $Repo
@@ -250,7 +376,9 @@ if ($NeedsDevice) {
                 . "$Repo\scripts\device_lock.ps1"
                 $DeviceLock = Enter-AuditDeviceLock -Repo $Repo -Serial $Serial
                 try {
-                    & "$Repo\scripts\start_avd.ps1" -Name $Name -Port $Port -SdkRoot $SdkRoot -Headless:$Headless
+                    $PreparationStage = "emulator_startup"
+                    & "$Repo\scripts\start_avd.ps1" -Name $Name -Port $Port -SdkRoot $SdkRoot `
+                        -Headless:$Headless -Gpu $Gpu -BootTimeoutSeconds $BootTimeoutSeconds -DeviceLock $DeviceLock
                 } finally {
                     Exit-AuditDeviceLock $DeviceLock
                 }
@@ -270,16 +398,24 @@ if ($NeedsDevice) {
     if (-not $EnvironmentReady) {
 
         if ($NoAutoSetup) {
-            throw "Environment not ready. Run setup.ps1."
+            throw "Selected emulator is not ready. Retry audit.ps1 without -NoAutoSetup to resume or repair it. Use setup.ps1 for initial preparation."
         }
 
         Write-Host "`n[SETUP] Preparing managed research emulator"
+        $PreparationStage = "emulator_provisioning"
 
         $Options = @{
             Name = $Name
             Port = $Port
             SdkRoot = $SdkRoot
             Headless = [bool]$Headless
+            Gpu = $Gpu
+            BootTimeoutSeconds = $BootTimeoutSeconds
+            Api = $Api
+            RamMB = $RamMB
+            Cores = $Cores
+            StorageGB = $StorageGB
+            Profile = $Profile
             InstallPrerequisites = [bool]$InstallPrerequisites
         }
 
@@ -305,9 +441,50 @@ if ($NeedsDevice) {
 
     $Arguments += @("--device", $Serial, "--adb", $Adb)
 }
+$Arguments += @("--name", $Name)
 
 if (-not (Test-Path $Python)) {
     throw "Python environment missing. Follow README setup instructions."
+}
+
+} catch {
+    $Reason = $_.Exception.Message
+    if ((Test-Path $Python) -and $ApkPath -and (Test-Path -LiteralPath $ApkPath -PathType Leaf)) {
+        Push-Location $Repo
+        try {
+            $FailureArgs = @("-m", "auditor.audit", "--apk", $ApkPath, "--mode", $Mode,
+                             "--preparation-failed", $Reason, "--preparation-stage", $PreparationStage)
+            if ($PreparedId) { $FailureArgs += @("--resume-attempt", $PreparedId) }
+            & $Python @FailureArgs
+        } finally {
+            Pop-Location
+        }
+    } else {
+        $RunId = [DateTime]::UtcNow.ToString("yyyyMMddTHHmmssZ") + "_" + [guid]::NewGuid().ToString("N").Substring(0, 10)
+        $Output = Join-Path $Repo "results\unified\$RunId"
+        New-Item -ItemType Directory -Path $Output -ErrorAction Stop | Out-Null
+        $Next = "Review the setup error and use audit.ps1 to retry the selected managed emulator."
+        @{
+            attempt_schema_version = 1
+            run_id = $RunId
+            mode = $Mode
+            package = $Package
+            stage = "environment"
+            status = "device_unavailable"
+            dynamic_evaluation = "not_evaluated"
+            diagnostics = @($Reason)
+            next_action = $Next
+            started_at = $AuditStartedAt
+            finished_at = [DateTime]::UtcNow.ToString("o")
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output "attempt.json") -Encoding UTF8
+        if ($Mode -ne "static") {
+            "<!doctype html><html lang='en'><meta charset='utf-8'><title>Audit preparation failed</title><h1>Audit preparation failed</h1><p>Dynamic evaluation was not performed. See the private attempt.json for local diagnostics.</p><p>$Next</p></html>" |
+                Set-Content -LiteralPath (Join-Path $Output "dynamic_report.html") -Encoding UTF8
+            Write-Host "[REPORT] $Output\dynamic_report.html"
+        }
+    }
+    Write-Error $Reason -ErrorAction Continue
+    exit 2
 }
 
 Push-Location $Repo

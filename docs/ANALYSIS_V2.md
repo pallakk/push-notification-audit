@@ -1,6 +1,6 @@
 # Analysis and reporting v0.2
 
-This document describes how saved evidence becomes findings and reports. The offline commands run without an emulator, Android SDK, Frida, Firebase credentials, or internet access. On the v0.2 development branch, the unified dynamic audit uses the same readable report model once usable run evidence is available. The integrated reporting path was tested with generated evidence and a mocked device. Fresh-machine setup and end-to-end validation of the integrated version remain pending.
+This document describes how saved evidence becomes findings and reports. The offline commands run without an emulator, Android SDK, Frida, Firebase credentials, or internet access. Static APK analysis and runtime experiments have separate primary HTML reports. A live or synthetic audit that also runs static analysis writes `static_report.html` and `dynamic_report.html` in the same unique output folder. The dynamic report links to the static report and includes a comparison when the evidence is comparable.
 
 ## Commands
 
@@ -26,20 +26,36 @@ The offline command writes reports outside run folders. It reads the saved evide
 
 | File | Shareable? | Contents |
 |---|---|---|
-| `report.html` | After review | Readable privacy report with field findings, evidence references, and scope |
-| `findings.json` | After review | The shareable report model behind `report.html` |
+| `static_report.html` | After review | Standalone APK code analysis; no dynamic findings |
+| `dynamic_report.html` | After review | Standalone runtime experiment or attempt report; no detailed static inventory |
+| `static.json` | After review | Static analysis results and APK identity |
+| `findings.json` | After review | Shareable dynamic report model, including correlated payload count, exact cross-source matches, verified metadata semantics, and synthetic variant where recorded |
 | `manifest.json` | After review | SHA-256 checksums of evidence and static files, versions, configuration |
-| `developer_report.html` | **No** (opt-in `--private`) | Full evidence inspector |
-| `manifest_private.json` | **No** (opt-in `--private`) | Manifest including private inputs file and local paths |
-| `audit_summary.json`, `audit_summary.md` | After review | v0.1 summary format, now with evidence references |
-| `audit_report.html` | After review | Legacy HTML report retained for compatibility |
+| `developer_report.html` | **No** | Local payload explorer, stored under `runs/<run_id>/` for audits and available with `--private` for offline reports |
+| `manifest_private.json` | **No** | Manifest including private inputs file and local paths |
 | `evidence_check.json` | After review | Files found, record counts, unreadable lines with line numbers |
 
-The unified dynamic audit writes `report.html`, `findings.json`, `manifest.json`, and the legacy summaries under `results/unified/<run_id>/`. Use the offline command for the evidence inventory, custom inputs, annotations, comparison, campaigns, or the opt-in developer report.
+Static analysis is saved before device provisioning or app onboarding. If a later dynamic stage fails, the completed static report remains and `dynamic_report.html` describes the failed or incomplete attempt. Default single-experiment output uses the canonical filenames above. The separate `auditor.summary` command still provides legacy summary exports on request.
 
-With several `--run` folders, per-run files go into `--out/<run_id>/`. Campaigns add `campaign_report.html`, `campaign.json`, `experiments.csv`, `findings.csv` and `runs/<run_id>/`.
+The **Evidence & Output Files** section reports availability at generation time. Links use paths relative to the HTML file. Private captures on another Windows volume remain accessible through the original evidence directory and have no relative link. `evidence_check.json` counts log records, including diagnostic and lifecycle events. The dynamic overview separately counts SDK payloads, secondary candidates, and notification callbacks. **View evidence** lists recorded line numbers and field paths and can open the corresponding record in the private explorer. The shareable HTML contains redacted references.
+
+With several `--run` folders, per-run files go into `--out/<run_id>/` and `experiment_matrix.json` summarizes the selected runs. Campaigns add `campaign_report.html`, `campaign.json`, `experiments.csv`, `findings.csv` and `runs/<run_id>/`.
+
+New comparisons mark the filter as `delivery_infrastructure_v2`. The same
+infrastructure rules used for payload classification now exclude keys such
+as `__sound` and `google.message_id` from both key sets before computing overlap
+and static-only fields. For example, the generated Discord background fixture
+changes from 12 of 13 observed fields (92.31%) to 12 of 12 (100%). These
+percentages describe that fixture’s correlated observations. Previously
+generated reports and historical empirical results keep their original values.
 
 "Shareable" means intended for sharing after researcher review. Redaction is conservative but is not a guarantee of anonymity.
+
+## Generalized live experiment types
+
+The audit modes remain `static`, `live`, and `synthetic`. A live run may be a `messaging`, `custom_inputs`, or `exploratory` experiment. Messaging retains the generated marker. Custom inputs reuse the versioned private input schema and typed matching: weak dates, amounts, and short text need a researcher-specified field path or independent distinctive corroboration. Exploratory capture requires no inputs and yields observed fields with heuristic candidates only; it cannot verify that a researcher-entered value was exposed.
+
+The Frida agent records attempted, installed, and unavailable hooks per process. It probes Firebase `handleIntent(Intent)`, the standard `onMessageReceived(RemoteMessage)` callback, and statically identified manifest services whose callback signature is independently present on the runtime Firebase base class. For obfuscated callback argument types, it reads only a verified RemoteMessage-like Bundle field. The secondary Bundle hook initializes independently and never establishes FCM origin by itself. Different class loaders and ADB-visible package processes are tried; isolated, short-lived, or otherwise undiscoverable processes may still be missed. Telegram 13.4.6's APK structure motivated the obfuscated-callback path, but its live behavior has not yet been validated.
 
 ## Pipeline
 
@@ -52,7 +68,7 @@ run folder ──► evidence.py (read-only, keeps file + line of every record)
                  └─ exact marker (third_party.py)  third-party, v3 marker only
                (live_scope.py: shared collection, chronology and window checks)
            ──► report_model.build_run_model   one private model
-                 ├─ shareable_model() ──► report.html, findings.json
+                 ├─ shareable_model() ──► dynamic_report.html, findings.json
                  └─ developer_report  ──► developer_report.html (opt-in)
 ```
 
@@ -100,6 +116,13 @@ The runtime generates a schema v3 `message_body` marker. For third-party experim
 
 All values are private by default.
 
+In unified Windows audits, use `-Inputs` or `-EnterInputs`. The former accepts this schema without a run ID or package and binds missing identity fields to the current run. Entered values are private by default. `-Explore` produces the private inspector even when no experimental value matches.
+For a messaging experiment with independently known identifiers only, leave
+`sensitive_fields` empty and provide `expected_metadata`. The audit still
+prints the generated message marker, which can correlate the payload before
+the identifier values are compared. The controlled receiver uses its fixed
+sender protocol.
+
 ## Researcher annotations
 
 Stored separately; never written into evidence:
@@ -138,4 +161,4 @@ Each app is counted once by its strongest result. Not tested, inconclusive, pote
 - The integrated reporting pipeline has offline and mocked-device validation. New authorized device experiments remain pending.
 - Static analysis covers the base APK only.
 - Weak-match corroboration supports field mappings and co-located distinctive values; repeated controlled changes and baseline comparison are not automated yet.
-- Diagnostic reports for failures before a run folder exists need setup metadata from the runtime.
+- An incomplete attempt can exist without a collection folder. Use `attempt_path` in a campaign manifest to retain that outcome and count the app as attempted when its identity is known. Use the collection folder instead when reviewing partial run evidence.

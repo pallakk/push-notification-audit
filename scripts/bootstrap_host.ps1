@@ -5,7 +5,9 @@
 
     [switch]$PythonDependenciesOnly,
 
-    [switch]$AgentBundlesOnly
+    [switch]$AgentBundlesOnly,
+
+    [switch]$Resume
 )
 
 $ErrorActionPreference = "Stop"
@@ -89,16 +91,40 @@ if (-not (Test-Path $VenvPython)) {
 
 Test-PythonVersion $VenvPython
 
+$CanReusePython = $false
+$CanReuseBundles = $false
+if ($Resume) {
+    Push-Location $Repo
+    try {
+        $Status = (& $VenvPython -m auditor.host_readiness --runtime-files) | ConvertFrom-Json
+        $CanReusePython = $LASTEXITCODE -eq 0 -and $Status.python_dependencies.status -eq "ready"
+        $AgentInputs = @(
+            Get-Item -LiteralPath "$Repo\package-lock.json", "$Repo\package.json"
+            Get-ChildItem -LiteralPath "$Repo\frida\agents" -File
+        )
+        $NewestInput = ($AgentInputs | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc
+        $CanReuseBundles = (
+            $Status.firebase_bundle.status -eq "present" -and
+            $Status.synthetic_bundle.status -eq "present" -and
+            (Get-Item -LiteralPath "$Repo\frida\build\firebase_agent.bundle.js").LastWriteTimeUtc -ge $NewestInput -and
+            (Get-Item -LiteralPath "$Repo\frida\build\synthetic_agent.bundle.js").LastWriteTimeUtc -ge $NewestInput
+        )
+    } finally {
+        Pop-Location
+    }
+}
+
 if (-not $AgentBundlesOnly) {
     # Install Python requirements.
 
-    Write-Host "`n[INSTALL] Python dependencies"
-
-    & $VenvPython -m pip install `
-        -r "$Repo\requirements.txt"
-
-    if ($LASTEXITCODE -ne 0) {
-        throw "Python dependency installation failed."
+    if ($CanReusePython) {
+        Write-Host "[REUSE] Pinned Python dependencies"
+    } else {
+        Write-Host "`n[INSTALL] Python dependencies"
+        & $VenvPython -m pip install -r "$Repo\requirements.txt"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Python dependency installation failed. Check the package index and institutional network policy."
+        }
     }
 
     & $VenvPython -m pip check
@@ -130,20 +156,24 @@ Push-Location $Repo
 
 try {
 
-    Write-Host "`n[INSTALL] Locked Node dependencies"
+    if ($CanReuseBundles) {
+        Write-Host "[REUSE] Current Frida agent bundles"
+    } else {
+        Write-Host "`n[INSTALL] Locked Node dependencies"
 
-    & $Npm.Source ci
+        & $Npm.Source ci
 
-    if ($LASTEXITCODE -ne 0) {
-        throw "Node dependency installation failed."
-    }
+        if ($LASTEXITCODE -ne 0) {
+            throw "Node dependency installation failed."
+        }
 
-    Write-Host "`n[BUILD] Frida agents"
+        Write-Host "`n[BUILD] Frida agents"
 
-    & $Npm.Source run build:frida
+        & $Npm.Source run build:frida
 
-    if ($LASTEXITCODE -ne 0) {
-        throw "Frida agent compilation failed."
+        if ($LASTEXITCODE -ne 0) {
+            throw "Frida agent compilation failed."
+        }
     }
 
     foreach ($Bundle in @(

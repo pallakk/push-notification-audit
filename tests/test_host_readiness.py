@@ -7,11 +7,43 @@ from pathlib import Path
 from unittest.mock import patch
 
 from auditor.device import AuditError
-from auditor.environment import discover_tools, select_managed_port
+from auditor.environment import choose_managed_avd, discover_tools, select_managed_port
 from auditor.host_readiness import assess_host
 
 
 class HostReadinessTests(unittest.TestCase):
+    def test_apk_api_selects_existing_compatible_managed_environment(self):
+        inventory = {
+            "managed_avds": [
+                {"name": "PushPrivacy-Audit", "api": 30, "abi": "x86_64"},
+                {"name": "Research34", "api": 34, "abi": "x86_64"},
+            ],
+            "devices": [{"online": True, "avd_name": "PushPrivacy-Audit"}],
+            "registered_avds": ["PushPrivacy-Audit", "Research34"],
+        }
+        self.assertEqual(choose_managed_avd(inventory, 33)["name"], "Research34")
+        self.assertEqual(choose_managed_avd(inventory, 23)["name"], "PushPrivacy-Audit")
+        with self.assertRaisesRegex(AuditError, "No supported"):
+            choose_managed_avd(inventory, 35)
+
+    def test_new_compatible_avd_uses_a_distinct_name(self):
+        inventory = {
+            "managed_avds": [{"name": "PushPrivacy-Audit", "api": 30, "abi": "x86_64"}],
+            "registered_avds": ["PushPrivacy-Audit"], "devices": [],
+        }
+        self.assertEqual(choose_managed_avd(inventory, 34),
+                         {"name": "PushPrivacy-Audit-API34", "api": 34})
+
+    def test_observed_incompatible_abi_does_not_create_a_duplicate_avd(self):
+        inventory = {
+            "managed_avds": [{"name": "PushPrivacy-Audit", "api": 34, "abi": "x86_64"}],
+            "registered_avds": ["PushPrivacy-Audit"],
+            "devices": [{"online": True, "avd_name": "PushPrivacy-Audit", "abis": ["x86_64"]}],
+        }
+        with self.assertRaisesRegex(AuditError, "compatible ABI"):
+            choose_managed_avd(inventory, 23, native_abis=["arm64-v8a"])
+        self.assertEqual(choose_managed_avd(inventory, 23, native_abis=["x86_64"])["name"],
+                         "PushPrivacy-Audit")
     def test_port_selection_reuses_running_avd(self):
         inventory = {"diagnostics": [], "devices": [
             {"kind": "emulator", "serial": "emulator-5560", "online": True,

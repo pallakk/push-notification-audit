@@ -28,6 +28,9 @@ class HtmlReportTests(unittest.TestCase):
         self.assertIn("Network calls in handler code", result)
         self.assertIn("Possible decryption code", result)
         self.assertIn("ExampleHandler onMessage", result)
+        self.assertNotIn("View code evidence", result)
+        self.assertIn("APK identity (SHA-256)", result)
+        self.assertIn("identifies the exact base APK file used for analysis", result)
         self.assertIn("message", result)
         self.assertIn("org.example.app", result)
         for removed in ("RESEARCH PREVIEW", "Evidence-based notification privacy findings",

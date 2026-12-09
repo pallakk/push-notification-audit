@@ -60,7 +60,8 @@ def check_compatibility(manifest, *, api, abis=None):
     if abis is not None and native_abis and native_abis.isdisjoint(abis):
         raise AuditError(
             f"APK native ABIs ({', '.join(sorted(native_abis))}) do not match "
-            f"the selected emulator ({', '.join(abis)})"
+            f"the selected device ({', '.join(abis)}). For ARM64-only apps, consider "
+            "an authorized already-rooted ARM64 research phone."
         )
 
 

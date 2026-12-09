@@ -26,6 +26,7 @@ import json
 from html import escape
 from pathlib import Path
 
+from .attempt import load_attempt
 from .readable_report import CSS
 from .report_model import CATEGORY_LABELS, build_run_model, shareable_model
 
@@ -53,7 +54,7 @@ EXPERIMENT_COLUMNS = [
     "application_name", "package", "app_category", "app_version", "base_apk_sha256",
     "run_id", "scenario", "delivery_mode", "requested_app_state", "observed_app_state",
     "verdict", "measurement_quality", "correlation_method", "control_type",
-    "diagnostic_codes", "evidence_origin", "not_tested_reason",
+    "diagnostic_codes", "evidence_origin", "not_tested_reason", "attempt_status", "failure_stage",
 ]
 FINDING_COLUMNS = [
     "application_name", "package", "app_category", "app_version", "run_id", "scenario",
@@ -81,10 +82,20 @@ def load_campaign(path):
     def resolve(value):
         return (base / value).resolve() if value else None
 
-    experiments = []
+    experiments, attempts = [], []
     for i, exp in enumerate(data["experiments"]):
-        if not isinstance(exp, dict) or not exp.get("run_path"):
-            raise CampaignError(f"experiments[{i}] needs run_path")
+        if not isinstance(exp, dict) or bool(exp.get("run_path")) == bool(exp.get("attempt_path")):
+            raise CampaignError(f"experiments[{i}] needs one run_path or attempt_path")
+        if exp.get("attempt_path"):
+            try:
+                record = load_attempt(resolve(exp["attempt_path"]))
+                if record["attempt_schema_version"] != 1 or record["status"] == "completed":
+                    raise ValueError("Expected an incomplete audit attempt")
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                raise CampaignError(f"experiments[{i}] has an invalid attempt record") from exc
+            attempts.append((exp.get("app_category") or "uncategorized", record,
+                             resolve(exp["attempt_path"])))
+            continue
         run = resolve(exp["run_path"])
         if not (run / "run.json").is_file():
             raise CampaignError(f"experiments[{i}]: {exp['run_path']} has no run.json")
@@ -109,7 +120,7 @@ def load_campaign(path):
             "reason": app.get("reason") or "Not recorded",
         })
     return {"campaign_name": data.get("campaign_name") or "Untitled campaign",
-            "experiments": experiments, "untested_apps": untested}
+            "experiments": experiments, "attempts": attempts, "untested_apps": untested}
 
 
 def _fraction(numerator, denominator, what_num, what_den):
@@ -178,6 +189,27 @@ def build_campaign(campaign, models=None):
                         if "notification" in l.lower() or "boundary" in l.lower()][:3],
                 })
 
+    unattributed_attempts = 0
+    for category, record, _ in campaign.get("attempts", []):
+        package = record.get("package")
+        row = {
+            "application_name": record.get("app_name") or package,
+            "package": package, "app_category": category, "app_version": record.get("app_version"),
+            "base_apk_sha256": record.get("base_apk_sha256"), "run_id": record.get("run_id"),
+            "delivery_mode": record.get("mode"),
+            "verdict": ("Not evaluated" if record.get("dynamic_evaluation") == "not_evaluated"
+                        else "Inconclusive"),
+            "measurement_quality": "inconclusive", "attempt_status": record.get("status"),
+            "failure_stage": record.get("stage"), "diagnostic_codes": [],
+            "_status": "inconclusive", "_semantic": set(), "_tested_categories": set(),
+        }
+        experiments.append(row)
+        if package:
+            app_runs.setdefault(package, {"name": row["application_name"], "category": category,
+                                         "runs": []})["runs"].append(row)
+        else:
+            unattributed_attempts += 1
+
     for app in campaign["untested_apps"]:
         experiments.append({
             "application_name": app["app_name"] or app["package"], "package": app["package"],
@@ -222,11 +254,13 @@ def build_campaign(campaign, models=None):
         for c in a["exposed_data_categories"]:
             semantic[c] = semantic.get(c, 0) + 1
 
-    origins = sorted({e["evidence_origin"] for e in runs if e["evidence_origin"]})
+    origins = sorted({e["evidence_origin"] for e in runs if e.get("evidence_origin")})
     aggregates = {
         "apps_attempted": attempted,
         "apps_successfully_measured": len(measured),
-        "runs": len(runs),
+        "runs": sum(not r.get("attempt_status") for r in runs),
+        "incomplete_attempt_records": len(campaign.get("attempts", [])),
+        "unattributed_attempts": unattributed_attempts,
         "runs_with_instrumentation_failure": sum(
             bool(INSTRUMENTATION_CODES & set(e["diagnostic_codes"])) for e in runs),
         "outcome_counts": {s: sum(a["outcome"] == s for a in apps) for s in STATUS_ORDER},
@@ -308,9 +342,9 @@ def render_campaign(data):
         for a in data["apps"])
     exp_rows = "".join(
         f"<tr><td><code style='white-space:nowrap'>{e(x['run_id'] or '—')}</code></td><td>{e(x['application_name'])}</td>"
-        f"<td>{e(x['scenario'])}</td><td>{e(x['delivery_mode'])}</td><td>{e(x['requested_app_state'])}</td>"
+        f"<td>{e(x.get('scenario'))}</td><td>{e(x['delivery_mode'])}</td><td>{e(x.get('requested_app_state'))}</td>"
         f"<td>{e(x['verdict'])}</td><td>{e(x['measurement_quality'])}</td>"
-        f"<td>{e(x['not_tested_reason'] or x['diagnostic_codes'])}</td></tr>"
+        f"<td>{e(x.get('attempt_status') or x.get('not_tested_reason') or x['diagnostic_codes'])}</td></tr>"
         for x in data["experiments"])
     sem_rows = "".join(f"<li>{frac(f)}</li>" for f in agg["apps_with_exposed_data_category"].values())
     return "".join([
@@ -324,6 +358,8 @@ def render_campaign(data):
         f"<div class='cell'><b>Apps attempted</b>{agg['apps_attempted']}</div>",
         f"<div class='cell'><b>Apps successfully measured</b>{agg['apps_successfully_measured']}</div>",
         f"<div class='cell'><b>Experiment runs</b>{agg['runs']}</div>",
+        f"<div class='cell'><b>Incomplete attempts</b>{agg['incomplete_attempt_records']}</div>",
+        f"<div class='cell'><b>Attempts without app identity</b>{agg['unattributed_attempts']}</div>",
         f"<div class='cell'><b>Runs with instrumentation failure</b>{agg['runs_with_instrumentation_failure']}</div>",
         "</div><ul>",
         f"<li>{frac(agg['confirmed_among_measured'])}</li>",

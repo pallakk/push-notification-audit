@@ -68,7 +68,9 @@ def message_ref(event):
     extras = payload.get("extras") if isinstance(payload, dict) else None
     if not isinstance(extras, dict):
         return None
-    message_id = normalize_fcm_id(extras.get("google.message_id"))
+    message_id = normalize_fcm_id(
+        extras.get("google.message_id") or payload.get("message_id")
+    )
     if not message_id:
         return None
     return "sha256:" + hashlib.sha256(message_id.encode()).hexdigest()[:16]
