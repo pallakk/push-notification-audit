@@ -11,20 +11,35 @@ class HtmlReportTests(unittest.TestCase):
         result = html_report({
             "experiments": [],
             "static_analysis": [{
+                "app_name": "Example App",
                 "package": "org.example.app",
+                "app_homepage": "https://example.org/",
+                "apk_source": "https://example.org/download?platform=android&version=1",
                 "candidate_count": 1,
-                "candidate_keys": ["message"]
+                "candidate_keys": ["message"],
+                "key_locations": {"message": [{"raw": "ExampleHandler onMessage"}]},
             }]
         })
 
-        self.assertIn("Static-only audit", result)
+        self.assertIn("<h1>Example App notification privacy audit</h1>", result)
+        self.assertIn("Static report", result)
+        self.assertIn('href="https://example.org/"', result)
+        self.assertIn('href="https://example.org/download?platform=android&amp;version=1"', result)
+        self.assertIn("Network calls in handler code", result)
+        self.assertIn("Possible decryption code", result)
+        self.assertIn("ExampleHandler onMessage", result)
         self.assertIn("message", result)
         self.assertIn("org.example.app", result)
+        for removed in ("RESEARCH PREVIEW", "Evidence-based notification privacy findings",
+                        "Static-only audit", "Scope and limitations", "<footer>"):
+            self.assertNotIn(removed, result)
 
     def test_html_escaping(self):
         result = html_report({
             "static_analysis": [{
                 "package": "<script>alert(1)</script>",
+                "app_homepage": "javascript:alert(1)",
+                "apk_source": "file:///private/build.apk",
                 "candidate_keys": ["<img src=x>"]
             }]
         })
@@ -32,6 +47,8 @@ class HtmlReportTests(unittest.TestCase):
         self.assertNotIn("<script>", result)
         self.assertNotIn("<img src=x>", result)
         self.assertIn("&lt;script&gt;", result)
+        self.assertNotIn("javascript:", result)
+        self.assertNotIn("private/build.apk", result)
 
     def test_validated_markers_and_private_values(self):
         plan = build_evidence_plan()

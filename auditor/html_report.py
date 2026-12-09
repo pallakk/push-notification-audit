@@ -1,6 +1,7 @@
 '''Standalone, privacy-conscious HTML audit reports.'''
 
 from html import escape
+from urllib.parse import urlsplit
 
 from auditor.contract import valid_marker
 
@@ -91,6 +92,56 @@ INTERPRETATIONS = {
         "privacy conclusion. Do not interpret this as a privacy pass."
 }
 
+STATIC_CSS = '''
+:root {
+    --ink: #2f2632; --muted: #655969; --rule: #ddd0dc;
+    --accent: #79395d; --paper: #fffafd; --wash: #f7edf4;
+}
+* { box-sizing: border-box; }
+body {
+    margin: 0; color: var(--ink); background: var(--paper);
+    font: 16px/1.6 system-ui, sans-serif;
+}
+main { max-width: 920px; margin: auto; padding: clamp(24px, 7vw, 72px); }
+header { border-top: 4px solid var(--accent); padding: 28px 0 24px; }
+h1, h2, h3 { font-family: Georgia, serif; line-height: 1.15; }
+h1 { margin: 0 0 12px; font-size: clamp(2.15rem, 6vw, 3.5rem); letter-spacing: -.035em; }
+h2 { font-size: 1.85rem; margin: 0 0 8px; }
+h3 { font-size: 1.2rem; margin-top: 26px; }
+p { margin: 0 0 14px; }
+.identity, .lede { color: var(--muted); }
+.identity { display: flex; flex-wrap: wrap; gap: 6px 20px; }
+nav { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 10px; }
+a { color: var(--accent); text-underline-offset: .2em; }
+section { border-top: 1px solid var(--rule); padding: 26px 0; }
+.legend { margin: 20px 0 24px; }
+.legend > div {
+    display: grid; grid-template-columns: minmax(10rem, 1fr) 2fr;
+    gap: 2px 22px; padding: 10px 0; border-bottom: 1px solid var(--rule);
+}
+dt { font-weight: 650; }
+dd { margin: 0; color: var(--muted); }
+.legend strong { color: var(--accent); }
+table { border-collapse: collapse; width: 100%; }
+th, td { border-bottom: 1px solid var(--rule); padding: 9px 12px; text-align: left; }
+th { background: var(--wash); }
+.table-wrap { overflow-x: auto; }
+code { font: .88em/1.55 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+details { margin-top: 20px; }
+details p, details ul { margin: 8px 0; }
+summary { cursor: pointer; font-weight: 650; }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.next { margin-top: 16px; border-left: 3px solid var(--accent); padding-left: 14px; }
+@media (max-width: 560px) {
+    .legend > div { grid-template-columns: 1fr; }
+}
+@media print {
+    main { max-width: none; padding: 0; }
+    body { background: white; }
+    tr, .legend > div { break-inside: avoid; }
+}
+'''
+
 
 def e(value):
     if value is None:
@@ -137,7 +188,102 @@ def table(headers, rows):
     )
 
 
+def source_links(static):
+    links = []
+    for field, label in (("app_homepage", "App homepage"), ("apk_source", "APK source")):
+        value = static.get(field)
+        if not isinstance(value, str) or any(c.isspace() or ord(c) < 32 for c in value):
+            continue
+        try:
+            url = urlsplit(value)
+            valid = url.scheme in {"http", "https"} and url.hostname and url.username is None
+        except ValueError:
+            continue
+        if valid and "\\" not in value:
+            links.append(f'<a href="{e(value)}" rel="noreferrer">{label}</a>')
+    return '<nav aria-label="App sources">' + "".join(links) + "</nav>" if links else ""
+
+
+def static_only_report(results):
+    app = results[0].get("app_name") or results[0]["package"]
+    title = f"{app} notification privacy audit" if len(results) == 1 else "Notification privacy audit"
+    parts = [
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">',
+        f"<title>{e(title)} | Static report</title>",
+        '<style>' + STATIC_CSS + '</style></head><body><main>',
+        f"<header><h1>{e(title)}</h1>",
+        '<p class="lede">Static report · Findings come from base APK code inspection.</p>',
+    ]
+    if len(results) > 1:
+        parts.append("</header>")
+    for static in results:
+        if len(results) > 1:
+            parts.append(f'<section><h2>{e(static.get("app_name") or static["package"])}</h2>')
+        version = static.get("app_version")
+        identity = f'<div class="identity"><code>{e(static["package"])}</code>'
+        if version:
+            identity += f'<span>Version {e(version)}</span>'
+        parts.extend([identity + "</div>", source_links(static)])
+        if len(results) == 1:
+            parts.append("</header><section>")
+        parts.extend([
+            "<h2>Static APK analysis</h2>",
+            '<p class="lede">The scan looks for Firebase message handlers and keys '
+            'their code may read from notification payloads.</p>',
+            '<dl class="legend">',
+        ])
+        candidates = static.get("candidate_keys") or []
+        for label, value, explanation in (
+            ("Candidate payload keys", static.get("candidate_count", len(candidates)),
+             "Field names found in code that may be used to read incoming values."),
+            ("Possible decryption code", static.get("decryption_detected"),
+             "References to decryption-related code in the scanned paths. "
+             "These cannot establish whether a payload was encrypted."),
+            ("Network calls in handler code", static.get("network_calls_detected"),
+             "References to networking APIs in the scanned handler paths. "
+             "These reveal possible network activity. Actual destinations and transfers remain unverified."),
+        ):
+            if value is True:
+                value = "Detected"
+            elif value is False:
+                value = "None detected"
+            parts.append(f"<div><dt>{label}</dt><dd><strong>{e(value)}</strong> · {explanation}</dd></div>")
+        parts.append("</dl>")
+
+        if candidates:
+            parts.append("<h3>Candidate payload keys</h3>")
+            locations_by_key = static.get("key_locations") or {}
+            parts.append(table(["Key", "Code locations"], [
+                [f"<code>{e(key)}</code>",
+                 "<br>".join(f"<code>{e(location.get('raw'))}</code>"
+                             for location in locations_by_key.get(key, []))
+                 or "Not recorded"]
+                for key in candidates
+            ]))
+        else:
+            parts.append("<p>No candidate payload keys were found in the scanned code.</p>")
+
+        parts.append("<details><summary>Handler classes and APK fingerprint</summary>")
+        if handlers := static.get("handler_classes"):
+            parts.append("<ul>" + "".join(f"<li><code>{e(name)}</code></li>" for name in handlers) + "</ul>")
+        else:
+            parts.append("<p>No app-specific Firebase handler classes were identified.</p>")
+        parts.append(f'<p>Base APK SHA-256<br><code>{e(static.get("base_apk_sha256"))}</code></p></details></section>')
+
+    parts.append(
+        '<p class="next">Run a live audit to observe which values reach the monitored Firebase SDK boundary.</p>'
+        "</main></body></html>"
+    )
+    return "\n".join(parts)
+
+
 def html_report(summary, run_metadata=None):
+
+    static_results = summary.get("static_analysis", [])
+    if static_results and not summary.get("experiments"):
+        return static_only_report(static_results)
 
     metadata = run_metadata or {}
 

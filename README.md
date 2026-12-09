@@ -89,6 +89,12 @@ python3 -m venv .venv
 
 Read `static.json` or `audit_report.html` in the printed output directory. A legitimate single APK is enough. Use a trusted source and confirm that you have permission to inspect it.
 
+The HTML report uses the app label from the APK when available. To include the app homepage and the public source you used for the APK, pass `--app-homepage` and `--apk-source`. For example, use these links if you obtained WhatsApp from its Android download page.
+
+```powershell
+.\.venv\Scripts\python.exe -m auditor.audit --apk C:\path\to\WhatsApp.apk --mode static --app-homepage https://www.whatsapp.com/ --apk-source https://www.whatsapp.com/download/android
+```
+
 ### Live notification experiment
 
 On a prepared Windows host, supply a single APK or use an already installed package. For example, the bundled Discord scenario uses a background observation window:

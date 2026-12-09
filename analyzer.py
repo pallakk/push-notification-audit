@@ -126,8 +126,10 @@ def planted_value(key: str) -> str:
 def analyze(apk_path: Path, overrides: dict, only: set | None = None) -> dict:
     apk, real_path = load_apk(apk_path)
     handlers = find_handlers(apk)
+    app_name = (apk.get_app_name() or "").strip()
     result = {
         "app": apk.get_package(),
+        "app_name": app_name if app_name and not app_name.startswith("@") else None,
         "version": apk.get_androidversion_name(),
         "apk_sha256": hashlib.sha256(real_path.read_bytes()).hexdigest(),
         "handler_classes": handlers,

@@ -32,6 +32,18 @@ Entry template:
 
 ## Progress Log
 
+### 2026-12-09: Static report redesign
+
+**What:** Added an app-specific static HTML title using the APK label, with
+optional public homepage and APK source links. Clarified candidate keys,
+decryption references, and network API references. Kept code locations and
+the APK fingerprint available for review.
+
+**Result:** All 365 tests passed, including the browser security check.
+A generated APK verified label extraction and source links through
+`audit.ps1`. The static layout was reviewed in Chrome on desktop and mobile
+widths using generated data.
+
 ### 2026-12-08: Managed emulator targeted repair validated
 
 **What:** Verified the managed API 34 `PushPrivacy-Audit` AVD at

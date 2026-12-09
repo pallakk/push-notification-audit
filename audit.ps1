@@ -30,7 +30,10 @@
 
     [switch]$Headless,
 
-    [switch]$InstallPrerequisites
+    [switch]$InstallPrerequisites,
+
+    [string]$AppHomepage = "",
+    [string]$ApkSource = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -71,6 +74,13 @@ if ($Apk) {
     )
 } else {
     $Arguments += @("--package", $Package)
+}
+
+if ($AppHomepage) {
+    $Arguments += @("--app-homepage", $AppHomepage)
+}
+if ($ApkSource) {
+    $Arguments += @("--apk-source", $ApkSource)
 }
 
 if ($Config) {

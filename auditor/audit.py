@@ -150,6 +150,9 @@ def _audit(args, run_id):
         if static["app"] != package:
             raise AuditError("APK package identity mismatch")
 
+    for field in ("app_homepage", "apk_source"):
+        if value := getattr(args, field, None):
+            static[field] = value
     write_json(static_path, static)
 
     print("[PACKAGE]", package)
@@ -377,6 +380,8 @@ def main():
 
     target.add_argument("--apk", type=Path)
     target.add_argument("--package")
+    parser.add_argument("--app-homepage", help="Public app homepage to show on the static report")
+    parser.add_argument("--apk-source", help="Public source URL for the APK being audited")
 
     parser.add_argument(
         "--mode",
