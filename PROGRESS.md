@@ -32,6 +32,60 @@ Entry template:
 
 ## Progress Log
 
+### 2026-12-08: v0.2 analysis and reporting (Pallak's workstream)
+
+**Who:** Pallak
+
+**What:** Built the whole v0.2 analysis side from the handover doc (sprints 1 to 4), offline only, on branch `feat/analysis-reporting-v2` (based on Disha's `feat/runtime-v2`).
+- **Offline reports:** `python -m auditor.report` rebuilds every report from existing runs. No emulator, SDK, Frida, Firebase or internet needed. It never writes into run folders or changes evidence.
+- **Evidence references:** every finding now points to its exact file, line number and field (`auditor/evidence.py`, `auditor/provenance.py`).
+- **Notification timing:** notification times (phone clock) are now checked against the run window (laptop clock) using `device_clock_offset_seconds`. Before, notifications had no time check at all.
+- **Truncated captures:** these now lower measurement quality instead of being ignored.
+- **Diagnostics:** every problem gets a code, a plain explanation, its effect on conclusions and next steps (`auditor/diagnostics.py`). Raw error text stays private.
+- **Beyond messages:** a private `experiment_inputs.json` per run lets us test any values (text, dates, numbers, encoded values) for calendar, health and finance apps (`auditor/experiment_inputs.py`, `typed_match.py`, `generalized.py`). Weak matches like dates or numbers only count when something independent backs them up.
+- **Metadata:** app-independent metadata verification (`auditor/metadata_verify.py`). The Discord check gives the same results through it.
+- **Field classification:** suggestions only (`auditor/field_classifier.py`). Researcher notes are stored outside the evidence.
+- **Static analysis:** code locations are kept, and static vs dynamic is compared for any app (`auditor/static_view.py`).
+- **Reports:** one shared model (`auditor/report_model.py`) feeds a readable shareable report (`report.html`, `findings.json`) and a private developer report (`developer_report.html`, only with `--private`).
+- **Controls:** plaintext, encrypted, ID-only and idle runs are recognized, and reports say if they behaved as expected (`auditor/controls.py`).
+- **Research outputs:** SHA-256 manifests with a verify command (`auditor/manifest.py`), campaign reports with CSV/JSON exports (`auditor/campaign.py`), and run-to-run comparisons (`auditor/run_compare.py`).
+- **Docs:** `docs/ANALYSIS_V2.md` and a README section.
+
+**Results:**
+- 331 automated tests pass (the 165 from v0.1.0, Disha's 8 fixture tests, plus new ones).
+- All 11 of Disha's `reporting_v2` fixtures get their expected verdict and quality.
+- Six generated fixtures added: confirmed, no marker, malformed lines, missing notification file, calendar app with typed inputs, weak matches only.
+- All 51 generated report pages open in headless Chrome with no script errors and no outside requests.
+- Script injection test passes: hostile payload strings show as plain text and nothing runs.
+- Shareable outputs tested to contain no private values (account IDs, usernames, private inputs, message IDs).
+- No shared files changed (`contract.py`, `events.py`, `audit.py`, runtime code). Schema v3 is unchanged.
+
+**Evidence:** Branch `feat/analysis-reporting-v2`, commits `20d2c85` to `2477b6c` (9 commits on top of `ac814a3`). Not pushed yet.
+
+**Decisions (Pallak, 2026-12-08):**
+- Disha connects the new reports into the live pipeline (`audit.py`).
+- Non-messaging apps use the private `experiment_inputs.json` file. No schema v4 for now.
+- Disha adds the optional run.json fields listed under follow-ups.
+- Format mismatches go to Disha (see follow-ups).
+- Keep the distinctive-value threshold at about 60 bits ("Appointment with Dr. Pancakes" counts as distinctive, "John" doesn't).
+- Don't push the branch yet.
+
+**Blockers / follow-ups:**
+- **Not tested live yet:** everything has only been tested on generated fixtures. Needs one live run from Disha.
+- *(Disha)* Wire `python -m auditor.report` outputs into `audit.py` so live runs produce the new reports.
+- *(Disha)* Optional run.json fields (the analysis already reads them if present):
+  - `control_type`
+  - `device_notification_window` for live runs (synthetic runs already have it)
+  - `app_name`
+  - `auditor_version` / `git_commit`
+  - a setup diagnostics file for runs that fail before a run folder exists
+- *(Disha)* Format mismatches in the `reporting_v2` fixtures:
+  - The real listener writes `notificationKey`, but the fixtures use `notification_key`.
+  - Static fixtures store `found_in` as a list, but `analyzer.py` writes a string. The analysis accepts both for now.
+  - Pick one standard for each.
+- *(Disha)* Fixture gaps: all fixtures use a clock offset of 0, and none has a notification before or after the run window. Please add one with a non-zero offset.
+- Static analysis still covers only the base APK.
+
 ### 2026-12-08: v0.1.0 release candidate validated
 
 **Who:** Disha
@@ -499,6 +553,13 @@ credentials or APK binaries are published in this documentation.
 
 ## Next Steps
 
+### v0.2 (after 2026-12-08)
+- [ ] **Wire new reports into `audit.py`.** *(Disha)*
+- [ ] **Add optional run.json fields:** `control_type`, live `device_notification_window`, `app_name`, `auditor_version`/`git_commit`. *(Disha)*
+- [ ] **Standardize** `notificationKey` vs `notification_key` and `found_in` as a string vs a list. *(Disha)*
+- [ ] **One live run** checked with `python -m auditor.report --private`. *(Disha runs it, Pallak reviews it)*
+- [ ] **Push `feat/analysis-reporting-v2`** once reviewed. *(Pallak)*
+
 ### Final night (Dec 6 to Dec 7)
 - [x] **Merge:** Unified auditor PR #2 and documentation PR #3 into main.
 - [ ] **Static reproduction on a Mac:** fresh clone, follow only the README, run static mode on the Discord APK. *(Pallak)*
@@ -527,5 +588,13 @@ A second researcher can repeat a test using our tool and docs and get the same r
 ## Notes & Questions
 
 > Leave messages for each other here. Newest at the top.
+
+- **2026-12-08, Pallak:** Disha, the v0.2 analysis side is done on `feat/analysis-reporting-v2` (on top of your fixtures branch). I need four things from you:
+  1. Wire the new reports into `audit.py`.
+  2. Add the optional run.json fields (`control_type`, `device_notification_window` for live runs, `app_name`, `auditor_version`/`git_commit`).
+  3. Pick a standard for `notificationKey` vs `notification_key` and for `found_in` as a string vs a list.
+  4. Do one live run so we can test it on real evidence.
+
+  Details are in the 2026-12-08 v0.2 log entry and `docs/ANALYSIS_V2.md`.
 
 - **2026-11-16, Pallak:** Created this file. Disha, please check the dates and fill in the evidence links (Frida script, payload samples) where it says TBD.
