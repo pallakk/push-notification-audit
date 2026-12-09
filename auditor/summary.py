@@ -7,6 +7,7 @@ from pathlib import Path
 from matcher import match_run
 from auditor.compare import compare_run
 from auditor.regression import compare_runs
+from auditor.provenance import public_ref
 
 
 def load_json(path):
@@ -47,7 +48,14 @@ def summarize_run(path):
                     "form": hit["form"]
                 }
                 for hit in finding.get("notification_hits", [])
-            ]
+            ],
+
+            # Record-level provenance without values or routing IDs.
+            "evidence_refs": [
+                public_ref(ref)
+                for ref in finding.get("evidence_refs", [])
+            ],
+            "evidence_counts": finding.get("evidence_counts")
         }
 
     coverage = report.get("instrumentation_coverage", {})

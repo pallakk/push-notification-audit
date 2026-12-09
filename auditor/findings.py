@@ -2,6 +2,7 @@
 
 import base64
 
+from .provenance import refs_for, count_summary
 from .correlation import (
     correlate_controlled,
     scope_notifications,
@@ -14,7 +15,7 @@ ALERT_FIELDS = (
 )
 
 
-def marker_hits(values, marker):
+def marker_hits(values, marker, with_path=False):
     """Find literal and recognizable encoded marker values."""
     hits = []
 
@@ -26,25 +27,29 @@ def marker_hits(values, marker):
         ).decode()
     }
 
-    def visit(value, path):
+    # "field" keeps the historical dotted form for existing outputs;
+    # "field_path" is unambiguous (keys such as google.message_id
+    # contain literal dots).
+    def visit(value, path, parts):
         if isinstance(value, dict):
             for key, item in value.items():
-                visit(item, f"{path}.{key}" if path else key)
+                visit(item, f"{path}.{key}" if path else key,
+                      parts + [key])
 
         elif isinstance(value, list):
             for i, item in enumerate(value):
-                visit(item, f"{path}[{i}]")
+                visit(item, f"{path}[{i}]", parts + [i])
 
         elif isinstance(value, str):
             for form, candidate in forms.items():
                 if candidate and candidate in value:
-                    hits.append({
-                        "field": path,
-                        "form": form
-                    })
+                    hit = {"field": path, "form": form}
+                    if with_path:
+                        hit["field_path"] = parts
+                    hits.append(hit)
                     break
 
-    visit(values, "")
+    visit(values, "", [])
     return hits
 
 
@@ -132,6 +137,7 @@ def evaluate_controlled(run, receipt, fcm, notifications):
         "Notification timing could not be checked because the "
         "observation window was not established."
     ]
+    outside = []
 
     try:
         start = timestamp(run.get("observation_started_at"))
@@ -207,6 +213,10 @@ def evaluate_controlled(run, receipt, fcm, notifications):
             if start <= observed <= end:
                 eligible.append(event)
 
+                payload = event.get("payload")
+                if isinstance(payload, dict) and payload.get("truncated") is True:
+                    problems.append("Payload capture truncated")
+
         matches, correlation_problems = correlate_controlled(
             run, receipt, eligible
         )
@@ -247,6 +257,29 @@ def evaluate_controlled(run, receipt, fcm, notifications):
 
             alert_hits.extend(marker_hits(values, marker))
 
+        window_checked = window_report.get("method") != "not_checked"
+
+        evidence_refs = (
+            refs_for(
+                matches,
+                lambda e: marker_hits(e["payload"]["extras"], marker, True),
+                role="primary_sdk_payload", within_window=True,
+                input_name=name)
+            + refs_for(
+                window_notifications,
+                lambda e: marker_hits(
+                    {f: e.get(f) for f in ALERT_FIELDS}, marker, True),
+                role="supporting_notification",
+                within_window=True if window_checked else None,
+                input_name=name)
+        )
+        excluded_refs = refs_for(
+            outside,
+            lambda e: marker_hits(
+                {f: e.get(f) for f in ALERT_FIELDS}, marker, True),
+            role="supporting_notification", within_window=False,
+            input_name=name)
+
         representation = None
 
         if matches and isinstance(receipt, dict):
@@ -271,7 +304,10 @@ def evaluate_controlled(run, receipt, fcm, notifications):
             "expected_representation": representation,
             "finding": finding,
             "payload_hits": payload_hits,
-            "notification_hits": alert_hits
+            "notification_hits": alert_hits,
+            "evidence_refs": evidence_refs,
+            "excluded_evidence_refs": excluded_refs,
+            "evidence_counts": count_summary(evidence_refs)
         }
 
     confirmed = [

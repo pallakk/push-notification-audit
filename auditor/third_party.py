@@ -11,6 +11,7 @@ from .correlation import (
     RECEIVE_ACTIONS,
 )
 from .findings import marker_hits, ALERT_FIELDS
+from .provenance import refs_for, count_summary
 
 
 def evaluate_third_party(run, fcm, notifications):
@@ -159,6 +160,11 @@ def evaluate_third_party(run, fcm, notifications):
             problems.append("Malformed SDK extras")
             continue
 
+        # The Frida agent caps captured fields; a truncated capture may
+        # miss fields, so the measurement is incomplete (not invalid).
+        if payload.get("truncated") is True:
+            problems.append("Payload capture truncated")
+
         # For the initial third-party evaluator, require
         # the exact planted value in an SDK payload.
         hits = [
@@ -197,6 +203,48 @@ def evaluate_third_party(run, fcm, notifications):
     # started or after it ended; that indicates a chronology problem.
     if any(marker_hits(alert_values(e), marker) for e in outside):
         problems.append("Marker notification outside observation window")
+
+    def payload_plain(event):
+        return [
+            h for h in marker_hits(event["payload"]["extras"], marker, True)
+            if h["form"] == "plain"
+        ]
+
+    def alert_marker(event):
+        return marker_hits(alert_values(event), marker, True)
+
+    window_checked = window_report["method"] != "not_checked"
+
+    # Secondary Bundle candidates inside the window that contain the marker
+    # are kept as supporting references; they never establish exposure.
+    candidates = []
+    for event in fcm:
+        if event.get("event") != "fcm_bundle_candidate":
+            continue
+        try:
+            observed = timestamp(event.get("timestamp"))
+        except ValueError:
+            continue
+        payload = event.get("payload")
+        if (
+            start <= observed <= end
+            and isinstance(payload, dict)
+            and isinstance(payload.get("extras"), dict)
+        ):
+            candidates.append(event)
+
+    evidence_refs = (
+        refs_for(matches, payload_plain, role="primary_sdk_payload",
+                 within_window=True, input_name="message_body")
+        + refs_for(candidates, payload_plain, role="secondary_candidate",
+                   within_window=True, input_name="message_body")
+        + refs_for(inside, alert_marker, role="supporting_notification",
+                   within_window=True if window_checked else None,
+                   input_name="message_body")
+    )
+    excluded_refs = refs_for(
+        outside, alert_marker, role="supporting_notification",
+        within_window=False, input_name="message_body")
 
     confirmed = bool(matches)
 
@@ -246,7 +294,10 @@ def evaluate_third_party(run, fcm, notifications):
                     else "undetermined"
                 ),
                 "payload_hits": unique_hits(payload_hits),
-                "notification_hits": unique_hits(alert_hits)
+                "notification_hits": unique_hits(alert_hits),
+                "evidence_refs": evidence_refs,
+                "excluded_evidence_refs": excluded_refs,
+                "evidence_counts": count_summary(evidence_refs)
             }
         },
         "problems": sorted(set(problems)),

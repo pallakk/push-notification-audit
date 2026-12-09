@@ -29,6 +29,8 @@ from auditor.metadata_findings import verify_metadata
 from auditor.metadata_check import correlated_snapshots
 from auditor.coverage import summarize_sources
 from auditor.notification_coverage import summarize_notifications
+from auditor.evidence import read_jsonl_records
+from auditor.provenance import tag_records
 
 ALERT_FIELDS = ("title", "text", "bigText", "subText", "textLines")
 
@@ -94,6 +96,13 @@ def check_collection(run: dict, fcm: list[dict], notes: list[dict]) -> list[str]
     if "fcm_payload" not in fcm_events and "notification_posted" not in note_events:
         problems.append("nothing arrived: no FCM payload and no alert within the window")
     return problems
+
+
+def read_tagged(path: Path) -> list:
+    """Like read_jsonl, but each record carries its file and line number."""
+    if not path.exists():
+        return []
+    return tag_records(read_jsonl_records(path))
 
 
 def match_legacy_run(run_dir: Path) -> dict:
@@ -233,7 +242,7 @@ def match_run(run_dir: Path) -> dict:
 
         if run.get("delivery_mode") == "synthetic":
 
-            if read_jsonl(run_dir / "fcm.jsonl"):
+            if read_tagged(run_dir / "fcm.jsonl"):
                 return inconclusive_report(
                     run_dir, run,
                     "Unexpected live evidence in synthetic run"
@@ -254,10 +263,10 @@ def match_run(run_dir: Path) -> dict:
             return evaluate_synthetic(
                 run,
                 receipt,
-                read_jsonl(
+                read_tagged(
                     run_dir / "synthetic_events.jsonl"
                 ),
-                read_jsonl(
+                read_tagged(
                     run_dir / "notifications.jsonl"
                 )
             )
@@ -278,8 +287,8 @@ def match_run(run_dir: Path) -> dict:
             else None
         )
 
-        fcm = read_jsonl(run_dir / "fcm.jsonl")
-        notifications = read_jsonl(
+        fcm = read_tagged(run_dir / "fcm.jsonl")
+        notifications = read_tagged(
             run_dir / "notifications.jsonl"
         )
 

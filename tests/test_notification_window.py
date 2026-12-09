@@ -351,3 +351,26 @@ class ControlledWindowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TruncationTests(ThirdPartyWindowTests):
+    """Reuses the third-party setup; only adds truncation cases."""
+
+    def test_truncated_payload_lowers_quality_but_keeps_finding(self):
+        self.fcm[1]["payload"]["truncated"] = True
+
+        r = self.report()
+
+        self.assertEqual(r["label"], "Confirmed exposure")
+        self.assertEqual(r["measurement_quality"], "partial")
+        self.assertIn("Payload capture truncated", r["problems"])
+
+    def test_controlled_truncated_payload(self):
+        c = ControlledWindowTests("test_in_window_notification_counted")
+        c.setUp()
+        c.fcm[1]["payload"]["truncated"] = True
+
+        r = c.report()
+
+        self.assertEqual(r["measurement_quality"], "partial")
+        self.assertIn("Payload capture truncated", r["problems"])
