@@ -1,4 +1,4 @@
-# Push Notification Privacy Auditor
+﻿# Push Notification Privacy Auditor
 
 An experimental framework for investigating what sensitive information Android applications expose through Firebase Cloud Messaging (FCM).
 
@@ -58,7 +58,7 @@ If the application is already installed, you can reuse the same prepared emulato
 For example, this is the command for our existing Discord research environment:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\audit.ps1 -Package com.discord -Mode live -Name FCM-Research -Port 5554 -State background -ObserveSeconds 30 -ExperimentType messaging -TriggerType manual -NoAutoSetup
+powershell -ExecutionPolicy Bypass -File .\audit.ps1 -Package com.discord -Mode live -Name FCM-Research -Port 5554 -State background -ObserveSeconds 45 -NoAutoSetup
 ```
 
 Replace the package, emulator name, and port with those of your own prepared managed environment.&#x20;
@@ -123,18 +123,18 @@ Every experiment has a unique run ID. Original observations are kept separately 
 
 ```text
 results/unified/<run_id>/
-├── static_report.html
-├── static.json
-├── dynamic_report.html
-├── findings.json
-├── evidence_check.json
-└── manifest.json
+â”œâ”€â”€ static_report.html
+â”œâ”€â”€ static.json
+â”œâ”€â”€ dynamic_report.html
+â”œâ”€â”€ findings.json
+â”œâ”€â”€ evidence_check.json
+â””â”€â”€ manifest.json
 
 runs/<run_id>/
-├── run.json
-├── fcm.jsonl
-├── notifications.jsonl
-└── developer_report.html
+â”œâ”€â”€ run.json
+â”œâ”€â”€ fcm.jsonl
+â”œâ”€â”€ notifications.jsonl
+â””â”€â”€ developer_report.html
 ```
 
 The exact files depend on the selected mode and the outcome of the experiment.
@@ -214,3 +214,4 @@ Use authorized applications, controlled test accounts, and fictional experimenta
 - [Device setup and collection pipeline](docs/DEVICE_PIPELINE.md)
 - [Evidence analysis and reporting methodology](docs/ANALYSIS_V2.md)
 - [Development and experimental history](PROGRESS.md)
+
