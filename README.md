@@ -76,6 +76,25 @@ The standalone HTML report includes:
 JSON and Markdown reports are also generated.
 Raw evidence is stored locally under `runs/`.
 
+### Regenerate reports offline (no emulator)
+
+Reports can be rebuilt from evidence that already exists, on any computer with Python. No emulator, Android SDK, Frida, Firebase credentials, internet or app account is needed. Evidence files are only read, never changed.
+
+```
+python -m auditor.report --run runs/<run_id> --static results/unified/<run_id>/static.json --out reports/<name>
+python -m auditor.report --static results/unified/<run_id>/static.json --out reports/<name>
+```
+
+`--run` and `--static` can be repeated. The output folder gets `audit_summary.json`, `audit_summary.md`, `audit_report.html` and `evidence_check.json`. The last one lists which evidence files were found and gives the file and line number of any unreadable record. The output folder must be outside the run folder.
+
+Try it on the generated test fixtures:
+
+```
+python -m auditor.report --run tests/fixtures/generated/fixture_third_party_confirmed --static tests/fixtures/generated/static_example_chat.json --out reports/fixture_demo
+```
+
+The fixtures in `tests/fixtures/generated/` are invented test data, not real evidence. See `tests/fixtures/README.md`.
+
 ### Troubleshooting
 
 If the emulator is offline or frozen, close the dedicated
