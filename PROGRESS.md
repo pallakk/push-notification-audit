@@ -5,7 +5,7 @@
 **Team:** Pallak Dhabalia (`pallakk`), Disha Saxena
 **Final deadline:** December 7, 2026
 
-> **Research question:** Can we reduce the effort it takes to study FCM data without hiding failed measurements?
+> **Research question:** What sensitive information crosses the boundary between Android applications and third-party push notification services, and how does that relate to users' expectations of privacy?
 
 ---
 
@@ -31,6 +31,18 @@ Entry template:
 ---
 
 ## Progress Log
+
+### 2026-12-08: Managed emulator targeted repair validated
+
+**What:** Verified the managed API 34 `PushPrivacy-Audit` AVD at
+`emulator-5556` and held its audit lock throughout the check. Stopped
+only the Frida server process and ran the existing targeted repair.
+
+**Result:** Readiness reported only `frida_stopped`. Repair reused the
+verified Frida 17.24.3 binary, restarted the server, and confirmed process
+enumeration and environment readiness. Full setup did not run.
+
+**Next:** Fresh Windows setup and authorized end-to-end experiments.
 
 ### 2026-12-08: Offline integration ready for device validation
 

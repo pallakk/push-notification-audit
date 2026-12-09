@@ -1,8 +1,6 @@
 # Analysis and reporting v0.2
 
-This document describes the offline analysis engine: how evidence becomes findings, what reports are produced, and what input formats it reads. Everything here runs without an emulator, Android SDK, Frida, Firebase credentials or internet access.
-
-Nothing in this workstream has been tested against a live Android run yet. All tests use generated fixtures.
+This document describes how saved evidence becomes findings and reports. The offline commands run without an emulator, Android SDK, Frida, Firebase credentials, or internet access. On the v0.2 development branch, the unified dynamic audit uses the same readable report model once usable run evidence is available. The integrated reporting path was tested with generated evidence and a mocked device. Fresh-machine setup and end-to-end validation of the integrated version remain pending.
 
 ## Commands
 
@@ -22,20 +20,22 @@ python -m auditor.report --compare runs/<baseline> runs/<candidate> --out report
 python -m auditor.manifest verify reports/<name>/manifest.json runs/<run_id> --static <static.json>
 ```
 
-The command never writes inside a run folder and never changes evidence files.
+The offline command writes reports outside run folders. It reads the saved evidence without modifying it.
 
 ## Outputs
 
 | File | Shareable? | Contents |
 |---|---|---|
-| `report.html` | After review | Readable privacy report (sections A to I of the handover) |
+| `report.html` | After review | Readable privacy report with field findings, evidence references, and scope |
 | `findings.json` | After review | The shareable report model behind `report.html` |
-| `manifest.json` | Yes | SHA-256 checksums of evidence and static files, versions, configuration |
+| `manifest.json` | After review | SHA-256 checksums of evidence and static files, versions, configuration |
 | `developer_report.html` | **No** (opt-in `--private`) | Full evidence inspector |
 | `manifest_private.json` | **No** (opt-in `--private`) | Manifest including private inputs file and local paths |
 | `audit_summary.json`, `audit_summary.md` | After review | v0.1 summary format, now with evidence references |
-| `audit_report.html` | After review | v0.1 HTML report, kept unchanged for compatibility |
-| `evidence_check.json` | Yes | Files found, record counts, unreadable lines with line numbers |
+| `audit_report.html` | After review | Legacy HTML report retained for compatibility |
+| `evidence_check.json` | After review | Files found, record counts, unreadable lines with line numbers |
+
+The unified dynamic audit writes `report.html`, `findings.json`, `manifest.json`, and the legacy summaries under `results/unified/<run_id>/`. Use the offline command for the evidence inventory, custom inputs, annotations, comparison, campaigns, or the opt-in developer report.
 
 With several `--run` folders, per-run files go into `--out/<run_id>/`. Campaigns add `campaign_report.html`, `campaign.json`, `experiments.csv`, `findings.csv` and `runs/<run_id>/`.
 
@@ -59,7 +59,7 @@ run folder ──► evidence.py (read-only, keeps file + line of every record)
 ## Key rules
 
 - **Verdict and measurement quality are separate.** A confirmed exposure can coexist with partial quality. Problems on a run with a positive finding are "limiting", not "blocking".
-- **Notification timing.** Run boundaries and SDK payloads use the host clock; notifications use the device clock. Notifications are checked against the window using `device_notification_window` when recorded, otherwise the host window plus `device_clock_offset_seconds` with a 2 s tolerance. With neither, notifications remain available as unchecked references, are excluded from the in-window count, and carry a visible timing limitation.
+- **Notification timing.** Run boundaries and SDK payloads use the host clock; notifications use the device clock. Notifications are checked against the window using `device_notification_window` when recorded, with a one-second tolerance. For historical runs without that window, the evaluator can use the host window plus `device_clock_offset_seconds` with a two-second tolerance. With neither usable timing source, callbacks remain available as unchecked references and stay out of the in-window count and reconstructed preview.
 - **Evidence references.** Every match keeps source file, line number, timestamp, event type, instrumentation source, a list field path (keys like `google.message_id` contain dots), match type, strength, window status and capture limitations. Out-of-window matches are kept as excluded references.
 - **Evidence strength.** Distinctive values (generated markers, or text with an estimated 60+ bits) are strong. Dates, numbers and short text are weak and only confirm exposure when corroborated by the researcher's `expected_field_path` or by a distinctive value in the same payload. Otherwise they are candidate matches.
 - **Encodings.** Base64 and URL encoding are labelled as encodings, never as encryption. Unreadable strings are never assumed to be encrypted.
@@ -69,7 +69,7 @@ run folder ──► evidence.py (read-only, keeps file + line of every record)
 
 ## Experiment inputs (private, analysis-side)
 
-Schema v3 requires a `message_body` marker. For other apps, put `experiment_inputs.json` (or `.yaml`) in the run folder, or pass `--inputs`:
+The runtime generates a schema v3 `message_body` marker. For third-party experiments that use other fields, put a private `experiment_inputs.json` or `experiment_inputs.yaml` in the run folder, or pass `--inputs` to the offline command:
 
 ```json
 {
@@ -124,7 +124,7 @@ Recognized from `run.json` `control_type` when recorded, otherwise inferred only
 
 ```json
 {"campaign_name": "Notification privacy in Android health applications",
- "experiments": [{"run_path": "./runs/r1", "static_path": "./results/r1/static.json",
+ "experiments": [{"run_path": "./runs/r1", "static_path": "./results/unified/r1/static.json",
                   "inputs_path": "./runs/r1/experiment_inputs.json",
                   "app_category": "health", "app_name": "Example Health"}],
  "untested_apps": [{"package": "com.example.other", "app_category": "health",
@@ -135,8 +135,7 @@ Each app is counted once by its strongest result. Not tested, inconclusive, pote
 
 ## Known limitations of this workstream
 
-- Not yet run against live evidence; fixtures are generated test data.
+- The integrated reporting pipeline has offline and mocked-device validation. New authorized device experiments remain pending.
 - Static analysis covers the base APK only.
 - Weak-match corroboration supports field mappings and co-located distinctive values; repeated controlled changes and baseline comparison are not automated yet.
-- The live pipeline (`auditor/audit.py`, a shared file) still writes only the v0.1 outputs. Use `python -m auditor.report` on the run folder afterwards.
 - Diagnostic reports for failures before a run folder exists need setup metadata from the runtime.
