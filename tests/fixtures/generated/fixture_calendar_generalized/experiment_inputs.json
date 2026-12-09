@@ -1,0 +1,51 @@
+{
+  "fixture_origin": "generated_test_data",
+  "inputs_schema_version": 1,
+  "run_id": "fixture_calendar_generalized",
+  "package": "com.example.calendar",
+  "scenario": "private_appointment",
+  "description": "We created a private medical appointment in a test calendar account and waited for its reminder notification.",
+  "sensitive_fields": {
+    "appointment_title": {
+      "value": "Appointment with Dr. Pancakes",
+      "category": "health",
+      "match_policy": "exact_text",
+      "entry_status": "confirmed_entered",
+      "shareable": true
+    },
+    "appointment_date": {
+      "value": "2027-01-17",
+      "category": "health",
+      "match_policy": "typed_date"
+    },
+    "appointment_location": {
+      "value": "Example Medical Center",
+      "category": "location",
+      "match_policy": "exact_text"
+    },
+    "reminder_minutes": {
+      "value": 30,
+      "category": "activity",
+      "match_policy": "typed_numeric",
+      "expected_field_path": [
+        "reminder_minutes"
+      ]
+    },
+    "appointment_note": {
+      "value": "Bring insurance card for the Dr. Pancakes visit",
+      "category": "health",
+      "match_policy": "exact_text"
+    },
+    "patient_weight": {
+      "value": 75,
+      "category": "health",
+      "match_policy": "typed_numeric"
+    }
+  },
+  "expected_metadata": {
+    "calendar_account": {
+      "value": "fixture-calendar-0001",
+      "semantic_category": "account_device_identifier"
+    }
+  }
+}

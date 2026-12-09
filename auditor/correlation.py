@@ -173,3 +173,130 @@ def correlate_controlled(run, receipt, events):
         ]
 
     return matches, []
+
+
+# Notification timestamps come from the Android device clock, while run
+# boundaries and SDK payload timestamps come from the host clock. They must
+# never be compared directly.
+#
+# device_clock_offset_seconds (device minus host) is measured once with
+# `date +%s`, which has one-second resolution, plus adb round-trip latency.
+NOTIFICATION_CLOCK_TOLERANCE_SECONDS = 2.0
+
+
+def _epoch(value):
+    return timestamp(value).timestamp()
+
+
+def notification_window(run, host_start, host_end):
+    """Device-clock bounds for notifications observed during a run.
+
+    Returns (window, problem). window is None when no check is possible.
+    Prefers an explicit device-clock window, then the recorded clock offset.
+    Never invents a value when neither was recorded.
+    """
+    device_window = run.get("device_notification_window")
+
+    if device_window is not None:
+        try:
+            start = device_window["start_epoch_inclusive"]
+            end = device_window["end_epoch_exclusive"]
+            valid = (
+                isinstance(device_window, dict)
+                and device_window.get("clock_source") == "android_device_utc"
+                and device_window.get("resolution_seconds") == 1
+                and type(start) is int
+                and type(end) is int
+                and 0 < start < end
+            )
+        except (KeyError, TypeError):
+            valid = False
+
+        if not valid:
+            return None, "Invalid device notification window"
+
+        # One-second resolution: allow one tick on each side.
+        return {
+            "method": "device_notification_window",
+            "start_epoch": start - 1,
+            "end_epoch": end + 1,
+            "tolerance_seconds": 1,
+        }, None
+
+    offset = run.get("device_clock_offset_seconds")
+
+    if offset is None:
+        return None, None
+
+    if (
+        isinstance(offset, bool)
+        or not isinstance(offset, (int, float))
+        or offset != offset          # NaN
+        or abs(offset) > 86400
+    ):
+        return None, "Invalid device clock offset"
+
+    tolerance = NOTIFICATION_CLOCK_TOLERANCE_SECONDS
+
+    return {
+        "method": "host_window_plus_device_clock_offset",
+        "start_epoch": host_start.timestamp() + offset - tolerance,
+        "end_epoch": host_end.timestamp() + offset + tolerance,
+        "tolerance_seconds": tolerance,
+    }, None
+
+
+def scope_notifications(run, notifications, host_start, host_end):
+    """Split posted notifications by whether they fall in the observation window.
+
+    Returns (inside, outside, report, problems, limitations).
+    Lifecycle events (listener_ready, heartbeats) are not filtered here.
+    When the window cannot be established, posted notifications are
+    preserved as unchecked references and excluded from the in-window count.
+    """
+    posted = [
+        e for e in notifications
+        if isinstance(e, dict) and e.get("event") == "notification_posted"
+    ]
+
+    window, problem = notification_window(run, host_start, host_end)
+    problems = [problem] if problem else []
+    limitations = []
+
+    report = {
+        "method": window["method"] if window else "not_checked",
+        "tolerance_seconds": window["tolerance_seconds"] if window else None,
+        "posted": len(posted),
+        "inside_window": 0,
+        "unchecked": 0,
+        "outside_window": 0,
+        "invalid_timestamp": 0,
+    }
+
+    if window is None:
+        limitations.append(
+            "Notification timing was not checked against the observation "
+            "window: no valid device clock window or offset was recorded."
+        )
+        report["unchecked"] = len(posted)
+        return posted, [], report, problems, limitations
+
+    inside, outside = [], []
+
+    for event in posted:
+        try:
+            observed = _epoch(event.get("timestamp"))
+        except ValueError:
+            report["invalid_timestamp"] += 1
+            problems.append("Invalid notification timestamp")
+            continue
+
+        if window["start_epoch"] <= observed <= window["end_epoch"]:
+            inside.append(event)
+        else:
+            outside.append(event)
+
+    report["inside_window"] = len(inside)
+    report["outside_window"] = len(outside)
+
+    return inside, outside, report, problems, limitations

@@ -26,6 +26,8 @@ from auditor.run import execute, load_config
 from auditor.synthetic_run import collect, PACKAGE
 from auditor.summary import build_summary, markdown_report
 from auditor.html_report import html_report
+from auditor.report import write_run_outputs
+from auditor.report_model import build_run_model
 
 
 def digest(path):
@@ -340,10 +342,16 @@ def _audit(args, run_id):
         encoding="utf-8"
     )
 
+    model = build_run_model(run_path, static_path)
+    write_run_outputs(
+        output, run_path, model, static_path,
+        inputs_path=None, annotations_path=None, private=False,
+    )
+
     print("[VERDICT]", report["label"])
     print("[QUALITY]", report.get("measurement_quality"))
     print("[EVIDENCE]", run_path)
-    print("[REPORT]", output / "audit_report.html")
+    print("[REPORT]", output / "report.html")
 
     if status == 130:
         return 130

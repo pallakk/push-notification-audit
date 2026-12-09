@@ -1,0 +1,3 @@
+{"timestamp": "2026-01-01T11:59:58+00:00", "run_id": "fixture_third_party_no_marker", "package": "com.example.chat", "event": "hook_ready"}
+{"timestamp": "2026-01-01T12:00:20+00:00", "run_id": "fixture_third_party_no_marker", "package": "com.example.chat", "event": "fcm_payload", "delivery_mode": "live", "instrumentation_source": "firebase_sdk_handle_intent", "payload": {"action": "com.google.android.c2dm.intent.RECEIVE", "extras": {"google.message_id": "0:fixture-message-2", "event_id": "opaque-fixture-id"}}}
+{"timestamp": "2026-01-01T12:01:00+00:00", "run_id": "fixture_third_party_no_marker", "package": "com.example.chat", "event": "observation_finished"}

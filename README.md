@@ -76,6 +76,30 @@ The standalone HTML report includes:
 JSON and Markdown reports are also generated.
 Raw evidence is stored locally under `runs/`.
 
+### Regenerate reports offline (no emulator)
+
+Reports can be rebuilt from existing evidence on any computer with Python. No emulator, Android SDK, Frida, Firebase credentials, internet or app account is needed. Evidence files are only read, never changed.
+
+```
+python -m auditor.report --run runs/<run_id> --static results/unified/<run_id>/static.json --out reports/<name>
+python -m auditor.report --run runs/<run_id> --out reports/<name> --private     # adds the private developer report
+python -m auditor.report --campaign campaign.json --out research_results       # many apps
+python -m auditor.report --compare runs/<a> runs/<b> --out reports/<name>      # field-level comparison
+python -m auditor.manifest verify reports/<name>/manifest.json runs/<run_id>   # integrity check
+```
+
+Main outputs: `report.html` (readable, shareable after review), `findings.json`, `manifest.json`, and, only with `--private`, `developer_report.html` (full evidence inspector, do not share). The v0.1 `audit_report.html` and `audit_summary.*` are still written.
+
+For apps without a message screen (calendar, health, finance), put a private `experiment_inputs.json` in the run folder to define the sensitive values being tested.
+
+Try it on generated test fixtures:
+
+```
+python -m auditor.report --run tests/fixtures/reporting_v2/F01_discord_background --static tests/fixtures/reporting_v2/F01_discord_background/static.json --out reports/fixture_demo --private
+```
+
+Fixtures in `tests/fixtures/` are invented test data, not real evidence. Full details: [`docs/ANALYSIS_V2.md`](docs/ANALYSIS_V2.md).
+
 ### Troubleshooting
 
 If the emulator is offline or frozen, close the dedicated
@@ -287,6 +311,9 @@ Static analysis and unified reports are saved under
 | audit_summary.json | Structured experiment findings |
 | audit_summary.md | Human-readable Markdown summary |
 | scenario.json | Automatically generated scenario, when applicable |
+| report.html | Readable report for a completed dynamic audit |
+| findings.json | Structured findings for the readable report |
+| manifest.json | Evidence integrity hashes for a dynamic audit |
 
 Raw dynamic evidence is saved separately under `runs/<run_id>/`.
 

@@ -32,6 +32,395 @@ Entry template:
 
 ## Progress Log
 
+### 2026-12-08: Offline integration ready for device validation
+
+**What:** Combined Pallak's analysis branch and Disha's runtime changes.
+Unified dynamic audits now write the readable report, structured findings,
+and integrity manifest. Multi-run and campaign reports validate output
+folder names before writing.
+
+**Decision:** When a historical run lacks a usable device window or offset,
+keep the callbacks as unchecked references. Exclude them from the in-window
+count and reconstructed preview. A separately confirmed in-window SDK
+observation keeps its finding.
+
+**Result:** All 365 tests passed with Playwright and local Chrome, including
+all eleven reporting fixtures and the browser test. The combined audit
+entry point was exercised with generated live evidence and a mocked device.
+
+**Next:** Fresh Windows setup, managed-emulator targeted repair, and
+authorized end-to-end experiments remain pending before the v0.2 tag.
+
+### 2026-12-08: Combined runtime and analysis review
+
+**What:** Fetched Pallak's ten commits through `4389afa` and combined them
+with runtime `9df2621` in an isolated worktree. The merge had no conflicts.
+Connected the unified dynamic audit to the readable report, findings,
+and evidence manifest in that checkout.
+
+**Result:** The combined suite ran 363 tests with one browser test skipped.
+A mocked live audit using generated evidence produced the new outputs
+alongside the existing HTML report. The late-notification reproduction
+now excludes the callback with either explicit device bounds or a clock
+offset. Historical runs with neither keep callbacks with a timing
+limitation. No empirical data was used.
+
+**Next:** Review the clockless fallback and validate report output folder
+names in the multi-run CLI. Run the browser test and validate the
+combined workflow on an authorized managed emulator. Runtime and
+analysis branch tips were not advanced.
+
+### 2026-12-08: Analysis branch discovery and integration review
+
+**What:** Fetched the configured GitHub remote and checked branch and PR
+refs. The planned `feat/analysis-reporting-v2` ref was unavailable.
+The older cached `pallak/analysis` ref points to `d267beb`. Its analyzer
+and matcher source already entered the runtime history via `63f4b70`.
+
+**Result:** The current runtime baseline passed all 205 tests. A
+generated third-party test demonstrated that a notification four
+minutes after the observation ended still appears in the report's
+notification hits. The SDK payload was in-window, so the confirmed
+SDK finding remains valid in this example.
+
+**Blockers / follow-ups:** Obtain the updated analysis branch URL, PR,
+or commit SHA. Review the combined code in an isolated checkout and
+verify that notification correlation uses the recorded window and
+handles historical runs with missing device-clock bounds.
+
+### 2026-12-08: Live observation clock bounds
+
+**Who:** Disha runtime workstream, with AI-assisted implementation.
+
+**What:** Recorded the host UTC finish and Android UTC notification window
+for live observations using the existing synthetic-run window format.
+The runtime records a failure when the device clock moves backwards.
+The README describes units, precision, and missing-field behavior.
+
+**Result:** `.\.venv\Scripts\python.exe -m unittest discover -s tests -q`
+passed all 205 tests. The additional test covers a one-second window
+and a backwards device clock. Commit `9df2621`.
+
+**Limitations and next task:** Validate the windows with authorized
+repeat and interrupted runs. Pallak owns the interpretation and
+correlation of these bounds.
+
+### 2026-12-08: APK preflight, onboarding, and observation readiness
+
+**Who:** Disha runtime workstream, with AI-assisted implementation.
+
+**What:** Added manifest preflight before emulator preparation, with SDK and
+ABI checks and diagnostics for malformed APKs or declared split dependencies.
+The installed-package path and existing identity checks remain available.
+Onboarding now supports notification settings, retry, an explicit permission
+limitation, and cancellation. Live and synthetic runners recheck listener
+heartbeat and target process at the observation boundary. Runtime metadata
+records explicit onboarding permission limitations where applicable.
+
+**Result:** The full unittest suite passed with 204 tests, including all eleven
+reporting fixtures. A generated API 33 APK passed preflight for API 34 and
+was rejected for API 30. The PowerShell static entry point generated JSON
+and HTML for that APK. The dynamic wrapper rejected a generated malformed
+APK before device preparation. PowerShell parser checks passed.
+Commit `df46b5b`.
+
+**Limitations and next task:** No private APK or empirical notification
+experiment was used. Validate controlled synthetic and live onboarding,
+interruption, and repeated-run behavior under the authorized research
+protocol. Coordinate any changes to scenario-field placement or shared
+evidence semantics with Pallak.
+
+### 2026-12-08: Host readiness and managed emulator reuse
+
+**Who:** Disha runtime workstream, with AI-assisted implementation.
+
+**What:** Verified the inherited discovery code and 191-test baseline;
+the proposed host-readiness module and tests were absent. Added consistent
+SDK/ADB resolution, bounded host probes, pinned dependency and bundle
+checks, managed AVD path verification, port selection, and selective
+repair through the existing bootstrap and provisioning code. Setup and
+targeted device repairs use the cooperating per-device lock.
+
+**Result:** The Phase 2 checkpoint passed 200 automated tests.
+The Windows host passed tool, dependency, pip consistency, and WHPX
+acceleration checks. Discovery selected `emulator-5556`, and the console
+verified the repository-managed `PushPrivacy-Audit` AVD directory. The
+readiness command verified API 34, Frida connectivity, and listener access.
+The existing listener smoke test captured a generated shell notification
+under the device lock. This tests the independent listener path.
+Commit `df46b5b`.
+
+**Limitations and next task:** Targeted repair execution and reassessment
+are covered by mocks. The healthy emulator was reused without forcing a
+failure. Fresh-machine provisioning, repair on an unhealthy managed
+emulator, and controlled receiver synthetic validation remain pending.
+
+### 2026-12-08: v0.2 runtime development and coding-agent handoff
+
+**Who:** Disha, with AI-assisted implementation.
+
+**Current branch:** feat/runtime-v2
+
+**Stable reference:** v0.1.0
+
+**Current research question:**
+
+What sensitive information crosses the boundary between Android
+applications and third-party push notification services, and how
+does this relate to users' expectations of privacy?
+
+Our engineering contribution is reproducible, accessible, and
+scientifically transparent privacy measurement.
+
+#### Completed foundation
+
+- Preserved the v0.1.0 stable research preview.
+- Validated the managed Android emulator setup.
+- Completed the controlled synthetic audit workflow.
+- Verified standalone HTML report generation.
+- Established separate runtime and analysis workstreams.
+- Inventoried 21 original experimental runs.
+- Selected nine representative original experiments.
+- Constructed eleven generated offline development fixtures.
+- Added permanent reporting fixture regression tests.
+- Confirmed 173 automated tests passing in 2.189 seconds.
+- Published the shared development baseline, as reported by Disha.
+
+The generated fixtures are under:
+
+    tests/fixtures/reporting_v2/
+
+They are artificial development data modeled on empirical scenarios.
+They must not be included in empirical research results.
+
+#### Fixture inventory
+
+| Fixture | Expected verdict | Measurement quality |
+|---|---|---|
+| F01 Discord background | Confirmed exposure | Complete within scope |
+| F02 Discord foreground | Confirmed exposure | Complete within scope |
+| F03 Discord idle | Inconclusive | Inconclusive |
+| F04 Controlled plaintext | Confirmed exposure | Complete within scope |
+| F05 Controlled encrypted scenario | Confirmed exposure | Complete within scope |
+| F06 Controlled ID-only | No exposure observed | Complete within scope |
+| F07 Synthetic plaintext | Potential exposure | Complete within scope |
+| F08 Synthetic minimal | Potential exposure | Complete within scope |
+| F09 Instrumentation failure | Inconclusive | Inconclusive |
+| F10 Secondary candidate only | Inconclusive | Inconclusive |
+| F11 Partial coverage positive | Confirmed exposure | Partial |
+
+The encrypted fixture uses illustrative opaque values rather than
+verified ciphertext. The original empirical experiments remain
+separate and private.
+
+#### Parallel ownership
+
+Disha:
+
+- Environment management
+- Android installation and compatibility
+- Interactive onboarding
+- Experiment execution
+- Runtime instrumentation
+- Collector reliability
+- Runtime evidence provenance
+
+Pallak:
+
+- Static analysis
+- Evidence correlation
+- Field-level interpretation
+- Notification observation-window validation
+- Metadata analysis
+- Reporting and campaign summaries
+- Evidence provenance presentation
+
+Shared schema or interface changes require coordination.
+
+#### Phase 2 development completed so far
+
+Step 100:
+
+Implemented auditor/environment.py.
+
+Verified actual discovery output on Disha's Windows machine:
+
+- Python 3.13.14
+- Windows AMD64
+- JDK 17
+- Node and npm detected
+- Android SDK detected
+- ADB detected
+- Emulator executable detected
+- Four registered AVDs
+- One connected research emulator
+- No discovery diagnostics
+
+Registered AVDs:
+
+- FCM-Research
+- Medium_Phone_API_37.0
+- PeriodPrivacy_API30
+- PushPrivacy-Audit
+
+Selected running managed emulator:
+
+    emulator-5556
+    PushPrivacy-Audit
+    Android API 34
+    x86_64
+
+The discovery result establishes a managed-name match, not
+authorization to modify arbitrary devices.
+
+Step 101:
+
+Discovery regression tests were provided and Disha reported
+completion.
+
+The expected suite size at that point was 191 tests. The actual
+test output was not supplied to ChatGPT and should be verified
+locally before recording it as a confirmed result.
+
+Step 102:
+
+Host-readiness implementation instructions were provided.
+
+Intended files:
+
+    auditor/host_readiness.py
+    tests/test_host_readiness.py
+
+Intended improvements:
+
+- Consistent SDK and ADB resolution
+- Explicit-path conflict rejection
+- Host tool version compatibility
+- Python dependency version checks
+- Frida bundle presence
+- Android SDK component presence
+
+It is not established whether Step 102 was executed completely.
+Inspect local files and git diff before continuing.
+
+Expected test count if all proposed changes were applied: 200.
+This is not a confirmed test result.
+
+#### Current task
+
+Continue Phase 2 of ROADMAP_V2.md.
+
+First:
+
+1. Verify the branch and working tree.
+2. Inspect actual local implementation.
+3. Run the complete regression suite.
+4. Verify environment discovery.
+5. Determine whether Step 102 is complete.
+6. Fix any genuine existing implementation problems.
+
+Then continue with:
+
+- Host-readiness completion
+- Device compatibility assessment
+- Component-level readiness
+- Selective repair planning
+- Safe device selection and port allocation
+- Integration into the existing audit workflow
+
+Do not restart the project or replace working stable components.
+
+#### Known technical constraints
+
+- Dynamic validation primarily targets Windows x86_64.
+- Managed Google APIs Android API 30 and 34 are supported targets.
+- Physical phones remain deferred.
+- Existing external emulator support requires explicit authorization.
+- Existing provisioning scripts should be reused.
+- Frida 17.24.3 is pinned in the stable baseline.
+- The original setup encountered an unresponsive emulator.
+- ADB operations must remain bounded.
+- Three moderate npm dependency warnings were previously recorded.
+- Do not apply indiscriminate dependency upgrades or npm audit fix
+  --force merely to remove warnings.
+
+#### MVP scope
+
+Follow ROADMAP_V2.md for essential acceptance criteria.
+
+Prioritize a reliable, researcher-facing workflow over adding
+features that are not necessary for the supported research task.
+
+Use generated evidence for development.
+
+Do not access original private captures or credentials without
+specific authorization.
+
+#### Development documents
+
+- AGENTS.md: permanent engineering and safety instructions.
+- ROADMAP_V2.md: prioritized work and acceptance criteria.
+- PROGRESS.md: verified progress, experimental history, and blockers.
+
+The local coding agent should update this progress log after each
+meaningful milestone and continue through unblocked MVP tasks.
+
+
+
+### 2026-12-08: v0.2 analysis and reporting (Pallak's workstream)
+
+**Who:** Pallak
+
+**What:** Built the whole v0.2 analysis side from the handover doc (sprints 1 to 4), offline only, on branch `feat/analysis-reporting-v2` (based on Disha's `feat/runtime-v2`).
+- **Offline reports:** `python -m auditor.report` rebuilds every report from existing runs. No emulator, SDK, Frida, Firebase or internet needed. It never writes into run folders or changes evidence.
+- **Evidence references:** every finding now points to its exact file, line number and field (`auditor/evidence.py`, `auditor/provenance.py`).
+- **Notification timing:** notification times (phone clock) are now checked against the run window (laptop clock) using `device_clock_offset_seconds`. Before, notifications had no time check at all.
+- **Truncated captures:** these now lower measurement quality instead of being ignored.
+- **Diagnostics:** every problem gets a code, a plain explanation, its effect on conclusions and next steps (`auditor/diagnostics.py`). Raw error text stays private.
+- **Beyond messages:** a private `experiment_inputs.json` per run lets us test any values (text, dates, numbers, encoded values) for calendar, health and finance apps (`auditor/experiment_inputs.py`, `typed_match.py`, `generalized.py`). Weak matches like dates or numbers only count when something independent backs them up.
+- **Metadata:** app-independent metadata verification (`auditor/metadata_verify.py`). The Discord check gives the same results through it.
+- **Field classification:** suggestions only (`auditor/field_classifier.py`). Researcher notes are stored outside the evidence.
+- **Static analysis:** code locations are kept, and static vs dynamic is compared for any app (`auditor/static_view.py`).
+- **Reports:** one shared model (`auditor/report_model.py`) feeds a readable shareable report (`report.html`, `findings.json`) and a private developer report (`developer_report.html`, only with `--private`).
+- **Controls:** plaintext, encrypted, ID-only and idle runs are recognized, and reports say if they behaved as expected (`auditor/controls.py`).
+- **Research outputs:** SHA-256 manifests with a verify command (`auditor/manifest.py`), campaign reports with CSV/JSON exports (`auditor/campaign.py`), and run-to-run comparisons (`auditor/run_compare.py`).
+- **Docs:** `docs/ANALYSIS_V2.md` and a README section.
+
+**Results:**
+- 331 automated tests pass (the 165 from v0.1.0, Disha's 8 fixture tests, plus new ones).
+- All 11 of Disha's `reporting_v2` fixtures get their expected verdict and quality.
+- Six generated fixtures added: confirmed, no marker, malformed lines, missing notification file, calendar app with typed inputs, weak matches only.
+- All 51 generated report pages open in headless Chrome with no script errors and no outside requests.
+- Script injection test passes: hostile payload strings show as plain text and nothing runs.
+- Shareable outputs tested to contain no private values (account IDs, usernames, private inputs, message IDs).
+- No shared files changed (`contract.py`, `events.py`, `audit.py`, runtime code). Schema v3 is unchanged.
+
+**Evidence:** Branch `feat/analysis-reporting-v2`, commits `20d2c85` to `2477b6c` (9 commits on top of `ac814a3`). Not pushed yet.
+
+**Decisions (Pallak, 2026-12-08):**
+- Disha connects the new reports into the live pipeline (`audit.py`).
+- Non-messaging apps use the private `experiment_inputs.json` file. No schema v4 for now.
+- Disha adds the optional run.json fields listed under follow-ups.
+- Format mismatches go to Disha (see follow-ups).
+- Keep the distinctive-value threshold at about 60 bits ("Appointment with Dr. Pancakes" counts as distinctive, "John" doesn't).
+- Don't push the branch yet.
+
+**Blockers / follow-ups:**
+- **Not tested live yet:** everything has only been tested on generated fixtures. Needs one live run from Disha.
+- *(Disha)* Wire `python -m auditor.report` outputs into `audit.py` so live runs produce the new reports.
+- *(Disha)* Optional run.json fields (the analysis already reads them if present):
+  - `control_type`
+  - `device_notification_window` for live runs (synthetic runs already have it)
+  - `app_name`
+  - `auditor_version` / `git_commit`
+  - a setup diagnostics file for runs that fail before a run folder exists
+- *(Disha)* Format mismatches in the `reporting_v2` fixtures:
+  - The real listener writes `notificationKey`, but the fixtures use `notification_key`.
+  - Static fixtures store `found_in` as a list, but `analyzer.py` writes a string. The analysis accepts both for now.
+  - Pick one standard for each.
+- *(Disha)* Fixture gaps: all fixtures use a clock offset of 0, and none has a notification before or after the run window. Please add one with a non-zero offset.
+- Static analysis still covers only the base APK.
+
 ### 2026-12-08: v0.1.0 release candidate validated
 
 **Who:** Disha
@@ -499,6 +888,13 @@ credentials or APK binaries are published in this documentation.
 
 ## Next Steps
 
+### v0.2 (after 2026-12-08)
+- [ ] **Wire new reports into `audit.py`.** *(Disha)*
+- [ ] **Add optional run.json fields:** `control_type`, live `device_notification_window`, `app_name`, `auditor_version`/`git_commit`. *(Disha)*
+- [ ] **Standardize** `notificationKey` vs `notification_key` and `found_in` as a string vs a list. *(Disha)*
+- [ ] **One live run** checked with `python -m auditor.report --private`. *(Disha runs it, Pallak reviews it)*
+- [ ] **Push `feat/analysis-reporting-v2`** once reviewed. *(Pallak)*
+
 ### Final night (Dec 6 to Dec 7)
 - [x] **Merge:** Unified auditor PR #2 and documentation PR #3 into main.
 - [ ] **Static reproduction on a Mac:** fresh clone, follow only the README, run static mode on the Discord APK. *(Pallak)*
@@ -527,5 +923,13 @@ A second researcher can repeat a test using our tool and docs and get the same r
 ## Notes & Questions
 
 > Leave messages for each other here. Newest at the top.
+
+- **2026-12-08, Pallak:** Disha, the v0.2 analysis side is done on `feat/analysis-reporting-v2` (on top of your fixtures branch). I need four things from you:
+  1. Wire the new reports into `audit.py`.
+  2. Add the optional run.json fields (`control_type`, `device_notification_window` for live runs, `app_name`, `auditor_version`/`git_commit`).
+  3. Pick a standard for `notificationKey` vs `notification_key` and for `found_in` as a string vs a list.
+  4. Do one live run so we can test it on real evidence.
+
+  Details are in the 2026-12-08 v0.2 log entry and `docs/ANALYSIS_V2.md`.
 
 - **2026-11-16, Pallak:** Created this file. Disha, please check the dates and fill in the evidence links (Frida script, payload samples) where it says TBD.
