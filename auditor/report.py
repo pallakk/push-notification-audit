@@ -7,6 +7,8 @@ Original evidence files are only read, never written.
 Usage (from the repository root):
     python -m auditor.report --run runs/<run_id> --static results/<app>/static.json --out reports/<name>
     python -m auditor.report --static results/<app>/static.json --out reports/<name>
+    python -m auditor.report --campaign campaign.json --out research_results
+    python -m auditor.report --compare runs/<baseline> runs/<candidate> --out reports/<name>
 
 Outputs, written to --out (per-run files go in --out/<run_id>/ when
 several runs are given):
@@ -17,6 +19,12 @@ several runs are given):
     audit_summary.md       markdown summary
     audit_report.html      legacy v0.1 HTML report (kept for compatibility)
     evidence_check.json    which evidence files were found and which records were unreadable
+    manifest.json          SHA-256 checksums of the evidence used (shareable)
+    manifest_private.json  detailed manifest with local paths, only with --private
+
+Campaign outputs: campaign_report.html, campaign.json, experiments.csv,
+findings.csv, and runs/<run_id>/ with per-run reports and manifests.
+Comparison outputs: comparison.html, comparison.json.
 
 Options:
     --inputs FILE        experiment inputs for a single --run (default: the
@@ -38,6 +46,12 @@ from auditor.html_report import html_report
 from auditor.readable_report import render_readable
 from auditor.report_model import build_run_model, shareable_model
 from auditor.summary import build_summary, markdown_report
+from auditor.campaign import (
+    CampaignError, EXPERIMENT_COLUMNS, FINDING_COLUMNS, build_campaign,
+    load_campaign, render_campaign, to_csv,
+)
+from auditor.manifest import build_manifest
+from auditor.run_compare import compare_models, render_comparison
 
 
 EVIDENCE_CHECK_SCHEMA_VERSION = 1
@@ -169,19 +183,78 @@ def generate(run_paths, static_paths, out, *, inputs_path=None,
         json.dumps(evidence_check, indent=2), encoding="utf-8"
     )
 
-    for model in models:
+    for path, evidence, model in zip(run_paths, loaded, models):
         folder = out if len(models) == 1 else out / str(model["run_id"])
-        folder.mkdir(parents=True, exist_ok=True)
-        share = shareable_model(model)
-        (folder / "findings.json").write_text(
-            json.dumps(share, indent=2), encoding="utf-8")
-        (folder / "report.html").write_text(
-            render_readable(share), encoding="utf-8")
-        if private:
-            (folder / "developer_report.html").write_text(
-                render_developer(model), encoding="utf-8")
+        write_run_outputs(folder, path, model, _static_for(evidence, static_paths),
+                          inputs_path, annotations_path, private)
 
     return summary, evidence_check
+
+
+def write_run_outputs(folder, run_path, model, static_path, inputs_path,
+                      annotations_path, private):
+    folder.mkdir(parents=True, exist_ok=True)
+    share = shareable_model(model)
+    (folder / "findings.json").write_text(json.dumps(share, indent=2), encoding="utf-8")
+    (folder / "report.html").write_text(render_readable(share), encoding="utf-8")
+    (folder / "manifest.json").write_text(json.dumps(build_manifest(
+        run_path, static_path=static_path), indent=2), encoding="utf-8")
+    if private:
+        (folder / "developer_report.html").write_text(
+            render_developer(model), encoding="utf-8")
+        (folder / "manifest_private.json").write_text(json.dumps(build_manifest(
+            run_path, static_path=static_path, inputs_path=inputs_path,
+            annotations_path=annotations_path, private=True), indent=2),
+            encoding="utf-8")
+
+
+def generate_campaign(campaign_path, out, *, private=False):
+    try:
+        campaign = load_campaign(campaign_path)
+    except CampaignError as exc:
+        raise ReportInputError(str(exc)) from exc
+    out = Path(out)
+    check_inputs([e["run_path"] for e in campaign["experiments"]],
+                 [e["static_path"] for e in campaign["experiments"] if e["static_path"]],
+                 out)
+    models = []
+    for exp in campaign["experiments"]:
+        try:
+            models.append((exp, build_run_model(exp["run_path"], exp["static_path"],
+                                                exp["inputs_path"])))
+        except (KeyError, ValueError, TypeError) as exc:
+            raise ReportInputError(f"{exp['run_path']}: {exc}") from exc
+    ids = [m["run_id"] for _, m in models]
+    if len(set(ids)) != len(ids):
+        raise ReportInputError("Duplicate run IDs in campaign")
+    data = build_campaign(campaign, models)
+
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "campaign.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+    (out / "campaign_report.html").write_text(render_campaign(data), encoding="utf-8")
+    (out / "experiments.csv").write_text(
+        to_csv(data["experiments"], EXPERIMENT_COLUMNS), encoding="utf-8")
+    (out / "findings.csv").write_text(
+        to_csv(data["findings"], FINDING_COLUMNS), encoding="utf-8")
+    for exp, model in models:
+        write_run_outputs(out / "runs" / str(model["run_id"]), exp["run_path"], model,
+                          exp["static_path"], exp["inputs_path"], None, private)
+    return data
+
+
+def generate_comparison(baseline, candidate, out):
+    out = Path(out)
+    check_inputs([Path(baseline), Path(candidate)], [], out)
+    load_evidence([Path(baseline), Path(candidate)])
+    try:
+        cmp = compare_models(shareable_model(build_run_model(baseline)),
+                             shareable_model(build_run_model(candidate)))
+    except (KeyError, ValueError, TypeError) as exc:
+        raise ReportInputError(f"Experiments could not be compared: {exc}") from exc
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "comparison.json").write_text(json.dumps(cmp, indent=2), encoding="utf-8")
+    (out / "comparison.html").write_text(render_comparison(cmp), encoding="utf-8")
+    return cmp
 
 
 def main(argv=None):
@@ -201,9 +274,36 @@ def main(argv=None):
                         help="researcher field annotations file")
     parser.add_argument("--private", action="store_true",
                         help="also write the PRIVATE developer report")
+    parser.add_argument("--campaign", type=Path,
+                        help="campaign configuration file")
+    parser.add_argument("--compare", nargs=2, type=Path, metavar=("BASELINE", "CANDIDATE"),
+                        help="compare two run folders field by field")
     args = parser.parse_args(argv)
 
+    modes = sum(bool(x) for x in (args.run or args.static, args.campaign, args.compare))
+    if modes != 1:
+        print("[ERROR] Use exactly one of: --run/--static, --campaign, --compare",
+              file=sys.stderr)
+        return 2
+
     try:
+        if args.campaign:
+            data = generate_campaign(args.campaign, args.out, private=args.private)
+            agg = data["aggregates"]
+            print(f"[CAMPAIGN] {agg['apps_attempted']} apps attempted, "
+                  f"{agg['apps_successfully_measured']} measured, {agg['runs']} runs")
+            for w in data["warnings"]:
+                print("[NOTE]", w)
+            print("[SAVED]", args.out)
+            return 0
+        if args.compare:
+            cmp = generate_comparison(args.compare[0], args.compare[1], args.out)
+            print(f"[COMPARE] {cmp['comparison_type']}, comparable: {cmp['comparable']}")
+            for row in cmp["fields"]:
+                print(f"    {row['field']}: {row['baseline_label']} -> "
+                      f"{row['candidate_label']} ({row['interpretation']})")
+            print("[SAVED]", args.out)
+            return 0
         summary, evidence_check = generate(
             args.run, args.static, args.out, inputs_path=args.inputs,
             annotations_path=args.annotations, private=args.private)

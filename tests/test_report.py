@@ -23,7 +23,7 @@ EXPECTED = {
 }
 
 OUTPUTS = {"audit_summary.json", "audit_summary.md", "audit_report.html", "evidence_check.json",
-           "report.html", "findings.json"}
+           "report.html", "findings.json", "manifest.json"}
 
 
 def digests(folder):
@@ -167,7 +167,7 @@ class OfflineReportTests(unittest.TestCase):
         code, err = quiet_main(["--out", str(self.out)])
 
         self.assertEqual(code, 2)
-        self.assertIn("at least one", err)
+        self.assertIn("exactly one of", err)
 
 
 class NoDeviceDependencyTests(unittest.TestCase):
