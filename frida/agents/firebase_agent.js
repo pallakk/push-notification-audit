@@ -1,9 +1,5 @@
 import Java from 'frida-java-bridge';
 
-// Replaced by the collector with manifest-declared FCM service classes
-// found by static analysis. The empty default keeps this agent usable alone.
-const STATIC_HANDLER_CLASSES = __STATIC_HANDLER_CLASSES__;
-const HOOKS_DISABLED = new Set(__DISABLED_HOOKS__);
 const INTENT = 'android.content.Intent';
 const FIREBASE_SERVICE = 'com.google.firebase.messaging.FirebaseMessagingService';
 const REMOTE_MESSAGE = 'com.google.firebase.messaging.RemoteMessage';
@@ -38,13 +34,27 @@ function useClass(className, factories) {
     return null;
 }
 
+function atOperation(operation, read) {
+    try {
+        return read();
+    } catch (cause) {
+        const error = new Error(String(cause));
+        error.operation = operation;
+        throw error;
+    }
+}
+
 function objectMap(value) {
     const out = Object.create(null);
     if (value === null) return out;
-    const entries = value.entrySet().iterator();
-    while (entries.hasNext()) {
-        const entry = entries.next();
-        out[String(entry.getKey())] = String(entry.getValue());
+    const entryClass = atOperation('resolve_map_entry_type', () => Java.use('java.util.Map$Entry'));
+    const entries = atOperation('open_map_iterator', () => value.entrySet().iterator());
+    while (atOperation('check_map_iterator', () => entries.hasNext())) {
+        // Iterator.next() returns java.lang.Object after type erasure.
+        const entry = atOperation('cast_map_entry', () => Java.cast(entries.next(), entryClass));
+        atOperation('read_map_entry', () => {
+            out[String(entry.getKey())] = String(entry.getValue());
+        });
     }
     return out;
 }
@@ -79,22 +89,35 @@ function intentPayload(intent) {
 function callbackPayload(message) {
     let extras;
     try {
-        extras = objectMap(message.getData());
-    } catch (_) {
+        extras = objectMap(atOperation('read_remote_message_data', () => message.getData()));
+    } catch (dataError) {
         // Minified Firebase distributions may obfuscate RemoteMessage's
-        // data accessor. Read only its Bundle field, never arbitrary fields.
-        extras = Object.create(null);
-        const fields = message.getClass().getDeclaredFields();
-        for (let i = 0; i < fields.length; i++) {
-            const field = fields[i];
-            if (String(field.getType().getName()) !== 'android.os.Bundle') continue;
-            field.setAccessible(true);
-            extras = bundleMap(field.get(message));
-            break;
+        // data accessor. Reflection returns Object even for a Bundle field.
+        try {
+            const field = atOperation('find_remote_message_bundle', () => {
+                const fields = Array.from(message.getClass().getDeclaredFields());
+                const bundleField = fields.find(f => String(f.getType().getName()) === 'android.os.Bundle');
+                if (!bundleField) throw new Error('No declared Bundle field');
+                return bundleField;
+            });
+            const raw = atOperation('read_remote_message_bundle', () => {
+                field.setAccessible(true);
+                return field.get(message);
+            });
+            const bundle = atOperation('cast_remote_message_bundle',
+                () => raw === null ? null : Java.cast(raw, Java.use('android.os.Bundle')));
+            extras = atOperation('read_bundle_entries', () => bundleMap(bundle));
+        } catch (bundleError) {
+            bundleError.data_operation = dataError.operation;
+            bundleError.data_error = dataError.message;
+            throw bundleError;
         }
     }
     const payload = { action: null, extras };
-    try { payload.message_id = String(message.getMessageId()); } catch (_) {}
+    try {
+        const messageId = message.getMessageId();
+        if (messageId !== null && messageId !== undefined) payload.message_id = String(messageId);
+    } catch (_) {}
     if (!payload.message_id && extras['google.message_id']) {
         payload.message_id = String(extras['google.message_id']);
     }
@@ -136,10 +159,10 @@ function capture(payload, boundary, source) {
     }, 75);
 }
 
-function installHook(className, methodName, argumentType, boundary, factories, extractor) {
+function installHook(className, methodName, argumentType, boundary, factories, extractor, disabledHooks) {
     const record = { class_name: className, method_name: methodName, argument_type: argumentType, boundary };
     const hookKey = [className, methodName, argumentType].join('|');
-    if (HOOKS_DISABLED.has(hookKey)) {
+    if (disabledHooks.has(hookKey)) {
         status({ ...record, status: 'unavailable', reason: 'cached_deterministic_incompatibility' });
         return false;
     }
@@ -167,11 +190,15 @@ function installHook(className, methodName, argumentType, boundary, factories, e
             const tid = Process.getCurrentThreadId();
             const nested = activeThreads.has(tid);
             if (!nested) activeThreads.add(tid);
+            let operation = 'extract_payload';
             try {
-                capture(extractor(argument), { name: boundary, rank: boundary === 'firebase_sdk_handle_intent' ? 3 : 2 },
+                const payload = extractor(argument);
+                operation = 'queue_payload_capture';
+                capture(payload, { name: boundary, rank: boundary === 'firebase_sdk_handle_intent' ? 3 : 2 },
                     boundary === 'firebase_sdk_handle_intent' ? boundary : 'firebase_sdk_on_message_received');
             } catch (error) {
-                console.log('[FRIDA SDK ERROR] ' + boundary + ': ' + error);
+                status({ ...record, status: 'runtime_error', operation: error.operation || operation,
+                    detail: String(error), data_operation: error.data_operation, data_error: error.data_error });
             } finally {
                 if (!nested) activeThreads.delete(tid);
             }
@@ -228,8 +255,10 @@ function installBundleHook() {
         };
         status({ ...record, status: 'installed', overload_count: 1 });
         console.log('[FRIDA BUNDLE READY]');
+        return true;
     } catch (error) {
         status({ ...record, status: 'unavailable', reason: 'installation_failed', detail: String(error) });
+        return false;
     }
 }
 
@@ -257,25 +286,25 @@ function isRemoteMessageShape(messageType) {
     return false;
 }
 
-Java.perform(function () {
+function initializeHooks(staticHandlerClasses, disabledHooks) {
     const factories = classFactories();
     const attempts = [];
     const baseMissingKey = [FIREBASE_SERVICE, '*', '*'].join('|');
-    const base = HOOKS_DISABLED.has(baseMissingKey) ? null : useClass(FIREBASE_SERVICE, factories);
+    const base = disabledHooks.has(baseMissingKey) ? null : useClass(FIREBASE_SERVICE, factories);
     if (base) {
         attempts.push(installHook(FIREBASE_SERVICE, 'handleIntent', INTENT,
-            'firebase_sdk_handle_intent', factories, intentPayload));
+            'firebase_sdk_handle_intent', factories, intentPayload, disabledHooks));
         attempts.push(installHook(FIREBASE_SERVICE, 'onMessageReceived', REMOTE_MESSAGE,
-            'firebase_sdk_on_message_received', factories, callbackPayload));
+            'firebase_sdk_on_message_received', factories, callbackPayload, disabledHooks));
     } else {
         status({ class_name: FIREBASE_SERVICE, method_name: '*', status: 'unavailable',
-            reason: HOOKS_DISABLED.has(baseMissingKey) ? 'cached_deterministic_incompatibility' : 'class_unavailable' });
+            reason: disabledHooks.has(baseMissingKey) ? 'cached_deterministic_incompatibility' : 'class_unavailable' });
     }
 
     // A manifest service can override the standard callback. Its parameter
     // may be obfuscated, so accept only a one-argument type exposing the
     // Firebase RemoteMessage getData() contract. Never guess at Intent methods.
-    STATIC_HANDLER_CLASSES.forEach(className => {
+    staticHandlerClasses.forEach(className => {
         const service = useClass(className, factories);
         if (!service) {
             status({ class_name: className, method_name: '*', status: 'unavailable', reason: 'class_unavailable' });
@@ -293,17 +322,47 @@ Java.perform(function () {
                 if (!isRemoteMessageShape(messageType) ||
                     !sdkCallbackSignatureExists(methodName, parameterType, factories)) continue;
                 attempts.push(installHook(className, methodName, parameterType,
-                    'application_fcm_callback', factories, callbackPayload));
+                    'application_fcm_callback', factories, callbackPayload, disabledHooks));
             }
         } catch (error) {
             status({ class_name: className, method_name: '*', status: 'unavailable', reason: 'method_discovery_failed', detail: String(error) });
         }
     });
 
-    installBundleHook();
+    const installedSecondary = installBundleHook();
     const installedPrimary = attempts.some(Boolean);
-    status({ status: 'initialized', primary_hook_available: installedPrimary,
-        secondary_hook_attempted: true,
+    const ready = installedPrimary || installedSecondary;
+    status({ status: ready ? 'initialized' : 'initialization_failed',
+        primary_hook_available: installedPrimary, secondary_hook_attempted: true,
+        secondary_hook_available: installedSecondary,
         note: installedPrimary ? null : 'Secondary Bundle evidence does not establish the Firebase SDK boundary.' });
-    console.log('[FRIDA INSTRUMENTATION READY]');
-});
+    console.log(ready ? '[FRIDA INSTRUMENTATION READY]' : '[FRIDA SDK ERROR] No supported hooks were installed');
+}
+
+let configured = false;
+rpc.exports = {
+    configure(staticHandlerClasses, disabledHookKeys) {
+        if (configured) throw new Error('Firebase agent is already configured');
+        if (!Array.isArray(staticHandlerClasses) || !staticHandlerClasses.every(value => typeof value === 'string') ||
+            !Array.isArray(disabledHookKeys) || !disabledHookKeys.every(value => typeof value === 'string')) {
+            throw new TypeError('Expected arrays of static handler classes and disabled hook keys');
+        }
+        configured = true;
+        const disabledHooks = new Set(disabledHookKeys);
+        // Acknowledge the RPC without waiting for the app class loader.
+        // Readiness comes from the hook installation result.
+        setImmediate(() => {
+            try {
+                Java.perform(() => {
+                    try {
+                        initializeHooks(staticHandlerClasses, disabledHooks);
+                    } catch (error) {
+                        console.log('[FRIDA SDK ERROR] Hook initialization failed: ' + error);
+                    }
+                });
+            } catch (error) {
+                console.log('[FRIDA SDK ERROR] Java initialization failed: ' + error);
+            }
+        });
+    }
+};

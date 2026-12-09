@@ -99,9 +99,8 @@ class Collector:
 
     def _run_process(self, pid):
         import frida
-        source = (HOOK.read_text(encoding='utf-8')
-                  .replace('__STATIC_HANDLER_CLASSES__', json.dumps(self.handler_classes))
-                  .replace('__DISABLED_HOOKS__', json.dumps(sorted(self.unavailable_hooks))))
+        # The Frida package header counts UTF-8 bytes. Preserve even its line endings.
+        source = HOOK.read_bytes().decode('utf-8')
         gap_open = False
         def gap(reason):
             nonlocal gap_open
@@ -115,6 +114,8 @@ class Collector:
             detached = threading.Event()
             hook_failed = threading.Event()
             detach_reason = []
+            configuration_requested = False
+            handle_intent_installed = False
             try:
                 if pid not in self.device.pids(self.package):
                     gap(f'target process {pid} is no longer running')
@@ -134,6 +135,7 @@ class Collector:
                         self.hook_pids.discard(pid)
                         self.ready.set() if self.hook_pids else self.ready.clear()
                 def on_log(level, message):
+                    nonlocal handle_intent_installed
                     if message.startswith(PREFIX):
                         try:
                             payload = json.loads(message[len(PREFIX):])
@@ -188,31 +190,52 @@ class Collector:
                         self.events.emit(
                             'bundle_hook_ready', pid=pid
                         )
+                        print('[FRIDA] Secondary bundle hook ready', flush=True)
 
                     elif message.startswith(STATUS_PREFIX):
                         try:
                             record = json.loads(message[len(STATUS_PREFIX):])
+                            if not isinstance(record, dict):
+                                raise ValueError("Hook status must be an object")
+                            boundary = record.get('boundary')
+                            if record.get('status') == 'runtime_error':
+                                # A callback decode failure is incomplete coverage,
+                                # even if the healthy Intent hook can keep collecting.
+                                restart = not (handle_intent_installed and boundary in {
+                                    'application_fcm_callback', 'firebase_sdk_on_message_received',
+                                })
+                                self.events.emit(
+                                    'hook_error', pid=pid, restart_required=restart,
+                                    error=record.get('detail'), **record,
+                                )
+                                print(f"[FRIDA] {record.get('class_name')}.{record.get('method_name')} "
+                                      f"failed during {record.get('operation')}: {record.get('detail')}",
+                                      flush=True)
+                                if restart:
+                                    hook_failed.set()
+                                    self.hook_pids.discard(pid)
+                                    self.ready.set() if self.hook_pids else self.ready.clear()
+                                return
+                            if boundary == 'firebase_sdk_handle_intent' and record.get('status') == 'installed':
+                                handle_intent_installed = True
                             self.record_hook_status(record)
                             self.events.emit('instrumentation_hook_status', pid=pid,
                                              **record)
-                            if record.get('status') == 'initialized':
+                            if record.get('status') in {'initialized', 'initialization_failed'}:
                                 self.events.emit('instrumentation_capabilities', pid=pid,
                                                  **record)
                         except (TypeError, ValueError) as e:
                             self.events.emit('parse_error', error=str(e), pid=pid)
 
                     elif message == '[FRIDA INSTRUMENTATION READY]':
+                        if not configuration_requested or detached.is_set() or hook_failed.is_set():
+                            return
                         self.events.emit('hook_ready', pid=pid)
                         self.hook_pids.add(pid)
                         process_ready.set()
                         self.hook_pid = pid
                         self.ready.set()
                         print(f'[FRIDA] Instrumentation initialized (PID {pid})', flush=True)
-
-                        print(
-                            '[FRIDA] Secondary bundle hook ready',
-                            flush=True
-                        )
 
                     elif message.startswith('[FRIDA BUNDLE UNAVAILABLE]'):
                         self.events.emit(
@@ -244,6 +267,19 @@ class Collector:
                 script.on('message', on_message)
                 script.load()
                 end = time.monotonic() + self.hook_timeout
+                if not (detached.is_set() or hook_failed.is_set() or self.stop.is_set()):
+                    with self.hook_status_lock:
+                        disabled_hooks = sorted(self.unavailable_hooks)
+                    cancellable = frida.Cancellable()
+                    timer = threading.Timer(self.hook_timeout, cancellable.cancel)
+                    timer.daemon = True
+                    timer.start()
+                    try:
+                        with cancellable:
+                            configuration_requested = True
+                            script.exports_sync.configure(list(self.handler_classes), disabled_hooks)
+                    finally:
+                        timer.cancel()
                 while not process_ready.is_set():
                     if self.stop.is_set() or detached.is_set() or hook_failed.is_set() or time.monotonic() >= end:
                         break

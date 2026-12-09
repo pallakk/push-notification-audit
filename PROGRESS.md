@@ -32,6 +32,37 @@ Entry template:
 
 ## Progress Log
 
+### 2026-12-09: Isolate Firebase callback extraction failures
+
+The researcher confirmed the RPC fix in Discord live run
+`20261209T173756Z_03da108d58`: one primary SDK payload, one Android notification,
+verified background state, and Confirmed exposure. An application callback
+error limited coverage and caused the collector to reattach.
+
+The agent now casts Java map entries and reflected Bundles to their usable
+types. Runtime errors identify the hook class, method, argument, and failing
+operation. Callback errors are still recorded as partial coverage, while an
+installed `handleIntent` hook can continue on the same attachment.
+
+`npm run build:frida:live` passed. The 32 focused tests passed. The full suite
+ran 415 tests with 414 passing and one optional browser test skipped. Tests
+reproduced the extraction issue with mocked Java bridge objects. The latest
+callback fix still needs a live retry. No device operations were performed.
+
+### 2026-12-09: Live Frida bundle configuration
+
+The live collector now loads the compiled bundle byte for byte and passes
+static handler classes and the current disabled-hook cache via Frida RPC
+on every attachment. The agent waits for configuration and only signals
+readiness once at least one hook is installed. Secondary-only capture
+remains available with separate capability reporting.
+
+`npm run build:frida` rebuilt both agents. The 13 focused tests passed,
+including the compiled package length, RPC transfer on reattachment, and
+primary-only, secondary-only, and failed startup cases. The full suite
+ran 413 tests with 412 passing and one optional browser test skipped.
+Live Discord validation is pending. No emulator operations were performed.
+
 ### 2026-12-09: Presentation reports and original evidence links
 
 Simplified the dynamic report and removed duplicate default HTML and summary

@@ -88,9 +88,9 @@ class AdaptiveInstrumentationTests(unittest.TestCase):
         source = (Path(__file__).parents[1] / "frida/agents/firebase_agent.js").read_text(encoding="utf-8")
         self.assertIn("installHook(FIREBASE_SERVICE, 'handleIntent'", source)
         self.assertIn("installHook(FIREBASE_SERVICE, 'onMessageReceived'", source)
-        self.assertIn("installBundleHook();", source)
+        self.assertIn("const installedSecondary = installBundleHook();", source)
         self.assertIn("service.class.getDeclaredMethods()", source)
-        self.assertIn("HOOKS_DISABLED.has(hookKey)", source)
+        self.assertIn("disabledHooks.has(hookKey)", source)
         self.assertIn("instrumentation_boundary", source)
         self.assertIn("const signature = identity + ':'", source)
 
