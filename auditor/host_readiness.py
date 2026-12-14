@@ -1,4 +1,4 @@
-"""Bounded, read-only checks for the supported Windows runtime."""
+"""Read-only checks that the Windows host has everything installed."""
 
 import argparse
 import json

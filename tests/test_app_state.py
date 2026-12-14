@@ -4,7 +4,6 @@ from unittest.mock import Mock
 from auditor.app_state import (
     top_resumed_package,
     sample_app_state,
-    prepare_manual_state,
     summarize_app_state,
 )
 

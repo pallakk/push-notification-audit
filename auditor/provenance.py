@@ -128,7 +128,7 @@ def refs_for(events, hits_fn, *, role, within_window, input_name=None):
 
 
 def count_summary(refs):
-    """Keep different kinds of counts separate (handover section 7)."""
+    """Count payload records and unique messages separately."""
     primary = [r for r in refs if r["evidence_role"] == "primary_sdk_payload"]
     records = {(r["source_file"], r["line_number"]) for r in primary}
     messages = {r["message_ref"] for r in primary if r["message_ref"]}

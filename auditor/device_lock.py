@@ -1,4 +1,4 @@
-"""Exclusive per-emulator experiment ownership."""
+"""Lock an emulator so only one experiment uses it at a time."""
 
 import re
 from contextlib import contextmanager

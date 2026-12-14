@@ -1,4 +1,4 @@
-"""Generate a consolidated, value-redacted privacy audit report."""
+"""Write one combined audit report with captured values hidden."""
 
 import argparse
 import json

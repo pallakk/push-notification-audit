@@ -1,11 +1,11 @@
-"""Formal research controls (handover section 22).
+"""Control experiments.
 
 A control is an experiment whose outcome is known in advance. Comparing
 the actual outcome with the expected one shows whether the measurement
 pipeline behaves as intended.
 
 The control type comes from run.json "control_type" when the runtime
-records it (proposed field), otherwise it is inferred only where the
+records it, otherwise it is inferred only where the
 evidence makes it unambiguous: the controlled sender mode, or an idle
 scenario name.
 """

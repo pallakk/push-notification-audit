@@ -20,7 +20,7 @@ AVD_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 def probe(command, timeout=10):
-    """Execute a bounded, non-provisioning discovery command."""
+    """Run a read-only check command with a timeout."""
 
     try:
         result = subprocess.run(

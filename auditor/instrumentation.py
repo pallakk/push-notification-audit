@@ -6,12 +6,6 @@ RECEIVE_ACTIONS = {
 }
 
 
-PRIMARY_FCM_SOURCES = {
-    "firebase_sdk_handle_intent",
-    "firebase_sdk_on_message_received",
-}
-
-
 def is_primary_firebase_observation(source, payload):
     """Accept only validated Firebase entry points as primary observations.
 

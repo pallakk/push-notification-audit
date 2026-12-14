@@ -1,4 +1,4 @@
-"""Consolidated cross-application research campaign (handover section 20).
+"""Combine results from several apps into one campaign report.
 
 Campaign file (paths are relative to the campaign file):
 

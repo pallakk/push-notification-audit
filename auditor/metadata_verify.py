@@ -1,4 +1,4 @@
-"""Application-independent metadata verification.
+"""Check expected metadata values against captured payloads (works for any app).
 
 Researchers supply controlled expected values (sender account,
 conversation identifier, ...). They are compared against payloads that
@@ -7,7 +7,7 @@ is tied to the experiment and not to unrelated traffic.
 
 Identifiers are compared by full-value equality, never by substring.
 
-Verification levels (handover section 12):
+Verification levels:
   independently_verified  captured value equals controlled expected value
                           in a correlated payload
   researcher_annotated    researcher interpretation without verification

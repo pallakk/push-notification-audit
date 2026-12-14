@@ -1,10 +1,7 @@
 {
   "name": "push-notification-audit",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
     "build:frida": "npm run build:frida:live && npm run build:frida:synthetic",
     "build:frida:live": "frida-compile frida/agents/firebase_agent.js -o frida/build/firebase_agent.bundle.js -S",
     "build:frida:synthetic": "frida-compile frida/agents/synthetic_agent.js -o frida/build/synthetic_agent.bundle.js -S",
@@ -15,8 +12,6 @@
     "type": "git",
     "url": "git+https://github.com/pallakk/push-notification-audit.git"
   },
-  "keywords": [],
-  "author": "",
   "license": "ISC",
   "type": "commonjs",
   "bugs": {

@@ -1,6 +1,5 @@
 import json
 import unittest
-from copy import deepcopy
 from pathlib import Path
 
 from auditor.compare import compare_run

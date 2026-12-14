@@ -22,8 +22,6 @@ from .live_scope import check_third_party_identity, observe_live
 from .provenance import count_summary, evidence_ref
 from .typed_match import match_value
 
-PAYLOAD_BASE = ["payload", "extras"]
-
 
 def _inputs_with_planted_marker(run, inputs):
     """Keep existing generated-marker experiments analyzable."""

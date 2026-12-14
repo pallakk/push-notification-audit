@@ -118,7 +118,7 @@ class PhysicalDevice(Device):
         checksum = self.root_shell(f"sha256sum {PHONE_SERVER}").split()
         if not checksum or checksum[0] != expected:
             raise AuditError("Physical device Frida checksum verification failed")
-        if not self.root_shell(f"pidof frida-server", check=False):
+        if not self.root_shell("pidof frida-server", check=False):
             self.root_shell(f"({PHONE_SERVER} </dev/null >/data/local/tmp/push-audit/frida.log 2>&1 &)")
         for _ in range(8):
             if self.root_shell("pidof frida-server", check=False):

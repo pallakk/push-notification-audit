@@ -1,4 +1,4 @@
-"""Conservative, deterministic classification of observed payload fields.
+"""Guess what each captured payload field means.
 
 Suggests what a captured field might mean, for exploratory review. A
 suggestion never becomes a verified finding: the evidence status of each

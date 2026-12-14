@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 
 from .contract import SCHEMA_VERSION
-from .instrumentation import RECEIVE_ACTIONS, is_primary_firebase_observation
+from .instrumentation import is_primary_firebase_observation
 
 
 def normalize_fcm_id(value):

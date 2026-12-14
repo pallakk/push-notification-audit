@@ -1,4 +1,4 @@
-"""Resilient polling-based Frida collection. Early process delivery is not guaranteed."""
+"""Frida collector that polls for app processes and reattaches. It can miss pushes that arrive before it attaches."""
 import json
 import threading
 import time
@@ -7,10 +7,6 @@ from .device import HOOK, AuditError
 PREFIX = '[FRIDA FCM SDK] '
 BUNDLE_PREFIX = '[FRIDA FCM BUNDLE] '
 STATUS_PREFIX = '[FRIDA HOOK STATUS] '
-PRIMARY_SOURCES = {
-    'firebase_sdk_handle_intent',
-    'firebase_sdk_on_message_received',
-}
 
 
 def event_for_payload(payload):
@@ -42,7 +38,7 @@ class Collector:
         self.thread = None
 
     def record_hook_status(self, record):
-        """Cache deterministic API mismatches across collector reconnects."""
+        """Remember hooks that failed so reconnects don't retry them."""
         with self.hook_status_lock:
             self._record_hook_status(record)
 

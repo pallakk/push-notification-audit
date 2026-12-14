@@ -1,7 +1,6 @@
 """Run a bounded FCM/notification experiment on a dedicated test emulator."""
 import argparse
 import json
-import os
 import shutil
 import subprocess
 import sys

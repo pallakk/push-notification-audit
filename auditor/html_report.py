@@ -1,4 +1,4 @@
-'''Standalone, privacy-conscious HTML audit reports.'''
+'''Standalone HTML audit reports that leave out private values.'''
 
 from html import escape
 from urllib.parse import urlsplit

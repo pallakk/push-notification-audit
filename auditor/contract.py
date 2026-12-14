@@ -1,4 +1,4 @@
-"""Versioned experiment evidence contract."""
+"""Defines what a run.json file holds and how markers look."""
 
 import re
 import uuid

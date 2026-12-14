@@ -1,4 +1,4 @@
-"""Unified privacy auditing entry point."""
+"""Main entry point for running an audit."""
 
 import argparse
 import hashlib

@@ -2,7 +2,6 @@
 
 import argparse
 import json
-from getpass import getpass
 from pathlib import Path
 
 from .correlation import (
